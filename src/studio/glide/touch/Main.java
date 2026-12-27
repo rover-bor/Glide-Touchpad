@@ -77,6 +77,7 @@ public class Main extends Activity {
   }else endTransport("");
   mode=m;transportMessage="";prefs.edit().putInt("mode",mode).apply();render();
   if(!receive&&mode==BT)init();
+  scheduleAuto();
  }
  void addTransports(LinearLayout root){
   LinearLayout group=row(false);group.setBackground(box(0xff101a22,20));group.setPadding(dp(3),dp(3),dp(3),dp(3));
@@ -109,23 +110,29 @@ public class Main extends Activity {
    .setTitle(on?"Wi-Fi 触控已就绪":"控制其他应用需要无障碍权限")
    .setMessage((on?"你已开启「Glide · Wi-Fi 触控」。":(preview?"本次连接只能在 Glide 内预览。开启前会结束本次预览。\n\n":"")+
       "在「已下载的应用 / Downloaded apps」选择「Glide · Wi-Fi 触控」，手动打开服务并返回。无需开启快捷方式。")+
-      "\n\n核对配对码并同意后，另一台设备可在本机点击、滚动、拖动和返回。Glide 不请求读取窗口内容。要结束控制，请返回 Glide 点「停止 Wi-Fi Direct」或锁屏。")
+      "\n\n连接已授权的触控板后，对方可在本机点击、滚动、拖动和返回。Glide 不请求读取窗口内容。要结束控制，请返回 Glide 点「停止 Wi-Fi Direct」或锁屏。")
    .setPositiveButton(on?"管理服务":"去开启",(d,i)->openGesturePage(!on&&(begin||preview)))
    .setNegativeButton("取消",null);
   if(begin&&!on)ui.setNeutralButton("仅预览",(d,i)->beginTransport(true));
   ui.show();
  }
  void startTransport(){beginTransport(false);}
- void beginTransport(boolean previewOnly){
+ void beginTransport(boolean previewOnly){beginTransport(previewOnly,null);}
+ void beginTransport(boolean previewOnly,String target){
+  timer.removeCallbacks(autoStart);
   if(active()){endTransport("连接已停止");return;}
   if(mode==BT){if(receive)receiverMenu();else connectMenu();return;}
   if(mode==USB){
    if(receive)return;
    cable=new Cable(this);transportState("选择设备并允许 USB 访问");cable.start();return;
   }
-  if(receive&&!previewOnly&&!canControl()){gesturePrompt(true);return;}
+  if(receive&&!previewOnly&&!canControl()){
+   if(target!=null){transportState("自动连接需要先开启手势服务");return;}
+   gesturePrompt(true);return;
+  }
   String permission=Build.VERSION.SDK_INT>=33?NEARBY_WIFI_DEVICES:ACCESS_FINE_LOCATION;
   if(checkSelfPermission(permission)!=0){
+   if(target!=null){transportState("自动连接需要附近设备权限，请先手动连接");return;}
    previewAfterPermission=previewOnly;
    requestPermissions(Build.VERSION.SDK_INT>=33?new String[]{permission}:new String[]{ACCESS_COARSE_LOCATION,permission},8);return;
   }
@@ -134,7 +141,7 @@ public class Main extends Activity {
   if(!getSystemService(android.location.LocationManager.class).isLocationEnabled()){
    transportState("请打开系统定位开关后重试");return;
   }
-  direct=new Direct(this);transportState("准备 Wi-Fi Direct…");direct.start();
+  direct=new Direct(this,previewOnly,target);transportState("准备 Wi-Fi Direct…");direct.start();
  }
 
  void stats(){
@@ -159,7 +166,7 @@ public class Main extends Activity {
   }
  }
  Pad pad;
- SharedPreferences prefs;
+ SharedPreferences prefs,trustedPads,trustedReceivers;
  float scale;
  int speed,held,drag,pulse;
  Handler timer=new Handler(Looper.getMainLooper());
@@ -184,6 +191,8 @@ public class Main extends Activity {
  public void onCreate(Bundle b){
   super.onCreate(b);
   scale=getResources().getDisplayMetrics().density;
+  trustedPads=getSharedPreferences("trusted_wifi_pads",MODE_PRIVATE);
+  trustedReceivers=getSharedPreferences("trusted_wifi_receivers",MODE_PRIVATE);
   prefs=getPreferences(0);speed=prefs.getInt("speed",100);
   bt=getSystemService(BluetoothManager.class).getAdapter();
   mode=prefs.getInt("mode",BT);
@@ -217,6 +226,7 @@ public class Main extends Activity {
   }
   receive=next;prefs.edit().putBoolean("receive",next).apply();
   render();if(!receive){init();if(settings!=null){settings.show();applyWake();}}
+  scheduleAuto();
  }
  public void onConfigurationChanged(android.content.res.Configuration config){
   super.onConfigurationChanged(config);
@@ -257,6 +267,7 @@ public class Main extends Activity {
  }
  void render(){
   boolean reopen=settings!=null&&settings.isShowing();
+  if(autoDialog!=null)autoDialog.dismiss();
   if(settings!=null){settings.dismiss();settings=null;}
   WindowManager.LayoutParams params=getWindow().getAttributes();
   params.layoutInDisplayCutoutMode=receive?0:(Build.VERSION.SDK_INT>=30?3:1);
@@ -301,7 +312,7 @@ public class Main extends Activity {
    add(card,receiverStatus,-1,-2,0);gap(card,16);
    String usbHelp="用可传数据的线连接两台安卓设备。开启触控板端的 OTG，接收端保持解锁，必要时选择文件传输。\n\n在触控板端选择本机并授权。USB 由系统接收，无需在本页开启服务。";
    TextView how=label(mode==USB?usbHelp:mode==WIFI?
-    "先点「开始接收」，再在触控板端搜索本机。配对码一致后允许连接。右键对应返回。":
+    "首次连接请点「开始接收」，再用触控板搜索本机并核对配对码。可在齿轮菜单中设置自动连接。":
     "在另一台设备选择「触控板」并连接本机。然后在这里选择那台设备，可在后台维持低延迟连接。",14,muted);
    how.setSingleLine(false);how.setGravity(Gravity.START);how.setLineSpacing(dp(3),1);
    if(mode==WIFI){
@@ -382,7 +393,7 @@ public class Main extends Activity {
   settings=new Dialog(this);settings.requestWindowFeature(Window.FEATURE_NO_TITLE);
   settings.setContentView(sheet);settings.setCanceledOnTouchOutside(true);
   Window win=settings.getWindow();win.setBackgroundDrawable(box(bg,26));
-  win.setLayout(Math.min(dp(split?760:400),dp(cfg.screenWidthDp-24)),WRAP_CONTENT);
+  win.setLayout(Math.min(dp(split?720:400),dp(cfg.screenWidthDp-24)),WRAP_CONTENT);
   TextView gear=label("⚙︎",23,0xffbcd0d6);
   gear.setContentDescription("设置");gear.setBackground(box(0xaa273842,24));
   FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(dp(46),dp(46),Gravity.TOP|Gravity.END);
@@ -404,7 +415,7 @@ public class Main extends Activity {
   if(mode!=BT){
    new AlertDialog.Builder(this).setTitle(modesList[mode]).setMessage(mode==USB?
     "仅支持 AOA 2.0 HID 兼容的安卓接收设备。线缆直连时触控板端必须是 USB 主机。若找不到设备，尝试开启 OTG、更换数据线或使用 OTG 转接头。\n\n无需电脑、网络或 USB 调试。":
-    "两端选 Wi-Fi Direct。接收端先开启手势服务并点「开始接收」。在这里点「搜索接收端」，在对方屏幕上确认连接并核对配对码。\n\n右键对应系统返回。锁屏会断开连接。")
+    "两端选 Wi-Fi Direct。接收端先开启手势服务并点「开始接收」。在这里点「搜索接收端」，在对方屏幕上确认系统邀请。首次连接请核对配对码。\n\n右键对应系统返回。锁屏会断开连接。")
     .setPositiveButton("知道了",null).show();return;
   }
   new AlertDialog.Builder(this).setTitle("使用轻触 Glide").setMessage(
@@ -466,7 +477,8 @@ public class Main extends Activity {
    awaitingService=false;
    timer.postDelayed(()->{
     if(!visible||isDestroyed()||!receive||mode!=WIFI||active())return;
-    if(canControl())new AlertDialog.Builder(this).setTitle("已开启 Wi-Fi 触控").setMessage("现在可以开始接收连接。请在触控板端搜索本机，并核对配对码。")
+    if(canControl()&&autoTarget()!=null){scheduleAuto();return;}
+    if(canControl())new AlertDialog.Builder(this).setTitle("已开启 Wi-Fi 触控").setMessage("现在可以开始接收连接。请在触控板端搜索本机。首次连接请核对配对码。")
       .setPositiveButton("开始接收",(dlg,k)->startTransport()).setNegativeButton("稍后",null).show();
     else transportState("尚未开启手势服务，仅可预览");
    },650);
@@ -509,17 +521,18 @@ public class Main extends Activity {
   }catch(Exception ex){android.util.Log.w("GlideHID","Link unavailable");}
  }
  protected void onStart(){
-  super.onStart();visible=true;retries=0;
+  super.onStart();visible=true;retries=0;scheduleAuto();
   if(receive)timer.post(refresh);else syncLink();
   if(check!=null&&check.isShowing()&&CursorService.running!=null)CursorService.running.testMode(true);
  }
  protected void onStop(){
-  visible=false;timer.removeCallbacks(refresh);
+  visible=false;timer.removeCallbacks(refresh);timer.removeCallbacks(autoStart);
+  if(direct!=null&&direct.target!=null&&!direct.connected)endTransport("已暂停自动连接");
   if(check!=null&&CursorService.running!=null)CursorService.running.testMode(false);
   if(!receive){syncLink();release();if(mode==WIFI&&linked())endTransport("触控板已退至后台");}
   super.onStop();
  }
- protected void onDestroy(){if(check!=null)check.dismiss();if(active())endTransport("");if(settings!=null)settings.dismiss();unregisterReceiver(events);timer.removeCallbacksAndMessages(null);if(!receive)clear();super.onDestroy();}
+ protected void onDestroy(){if(autoDialog!=null)autoDialog.dismiss();if(check!=null)check.dismiss();if(active())endTransport("");if(settings!=null)settings.dismiss();unregisterReceiver(events);timer.removeCallbacksAndMessages(null);if(!receive)clear();super.onDestroy();}
  void clear(){
   if(receive)return;
   if(hid!=null){try{if(ready)hid.unregisterApp();bt.closeProfileProxy(HID_DEVICE,hid);}catch(Exception ignored){}}
@@ -609,13 +622,17 @@ public class Main extends Activity {
   if(settings!=null)wake(settings.getWindow());
   if(check!=null)wake(check.getWindow());
  }
- Switch toggle(LinearLayout layout,String caption,String key,boolean def){
+ Switch styledSwitch(String caption,boolean checked){
   Switch sw=new Switch(this);sw.setText(caption);sw.setTextSize(14);sw.setTextColor(white);
   sw.setPadding(dp(6),0,dp(6),0);
-  sw.setChecked(prefs.getBoolean(key,def));
+  sw.setChecked(checked);
   int[][] states={{android.R.attr.state_checked},{}};
   sw.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{mint,muted}));
   sw.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{0xff377863,0xff3b4953}));
+  return sw;
+ }
+ Switch toggle(LinearLayout layout,String caption,String key,boolean def){
+  Switch sw=styledSwitch(caption,prefs.getBoolean(key,def));
   sw.setOnCheckedChangeListener((b,on)->{
    prefs.edit().putBoolean(key,on).apply();
    if(key.equals("awake"))applyWake();
@@ -625,9 +642,17 @@ public class Main extends Activity {
    }
    if(key.equals("wheelHaptic")&&on)feedback(true);
   });
-  add(layout,sw,-1,44,0);return sw;
+  add(layout,sw,-1,getResources().getConfiguration().screenHeightDp<380?38:44,0);return sw;
  }
  void addOptions(LinearLayout layout){
+  if(mode==WIFI){
+   LinearLayout line=row(false);line.setBackground(box(panel,16));line.setPadding(dp(12),0,dp(12),0);
+   add(line,label("自动连接",14,white),-2,-1,0);gap(line,10);
+   autoButton=label("",13,mint);autoButton.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
+   autoButton.setEllipsize(android.text.TextUtils.TruncateAt.END);
+   add(line,autoButton,0,-1,1);gap(line,8);add(line,label("›",20,muted),-2,-1,0);
+   line.setOnClickListener(v->autoMenu());add(layout,line,-1,42,0);refreshAuto();
+  }
   toggle(layout,"前台屏幕常亮","awake",true);
   if(receive)return;
   toggle(layout,"多指触控时防截屏","protectMultitouch",true);
@@ -653,9 +678,80 @@ public class Main extends Activity {
   }
   paint.run();add(layout,levelsRow,-1,43,0);
  }
+ TextView autoButton;
+ SharedPreferences savedPeers(){return receive?trustedPads:trustedReceivers;}
+ String targetKey(){return receive?"autoPad":"autoReceiver";}
+ String autoTarget(){
+  String id=prefs.getString(targetKey(),"");
+  return savedPeers().contains(id)?id:null;
+ }
+ String peerName(String id){return prefs.getString("wifiName."+id,"");}
+ String peerLabel(String id){
+  String name=peerName(id);
+  return (name.isEmpty()?(receive?"触控板":"接收端"):name)+" · "+id.substring(0,6);
+ }
+ void rememberPeer(Direct d){
+  String id=d.peerId;
+  d.peersSaved.edit().putString(id,d.preview?PadTrust.PREVIEW:PadTrust.CONTROL).apply();
+  SharedPreferences.Editor edit=prefs.edit();
+  if(d.peerName!=null&&!d.peerName.isEmpty())edit.putString("wifiName."+id,d.peerName);
+  // An explicit choice of manual mode or another peer always wins.
+  if(!prefs.contains(targetKey()))edit.putString(targetKey(),id);
+  edit.apply();refreshAuto();
+ }
+ void refreshAuto(){
+  if(autoButton==null)return;
+  String id=autoTarget();
+  autoButton.setText(id==null?"关闭":peerName(id).isEmpty()?peerLabel(id):peerName(id));
+ }
+ final Runnable autoStart=()->{
+  if(!visible||mode!=WIFI||active()||awaitingService||isFinishing()||isDestroyed())return;
+  String id=autoTarget();
+  if(id==null||getSystemService(KeyguardManager.class).isDeviceLocked())return;
+  boolean preview=receive&&PadTrust.PREVIEW.equals(trustedPads.getString(id,""));
+  beginTransport(preview,id);
+ };
+ void scheduleAuto(){
+  timer.removeCallbacks(autoStart);
+  if(visible&&mode==WIFI&&!active()&&autoTarget()!=null)timer.postDelayed(autoStart,800);
+ }
+ void selectTarget(String id){
+  prefs.edit().putString(targetKey(),id).apply();refreshAuto();
+  if(direct!=null&&!direct.connected&&direct.target!=null&&!direct.target.equals(id))endTransport("");
+  if(!id.isEmpty()){
+   if(direct!=null&&(!direct.connected||!id.equals(direct.peerId)))endTransport("");
+   scheduleAuto();
+  }else timer.removeCallbacks(autoStart);
+ }
+ AutoConnectDialog autoDialog;
+ void autoMenu(){
+  Dialog parent=settings;
+  parent.dismiss();
+  autoDialog=new AutoConnectDialog(this);
+  autoDialog.setOnDismissListener(d->{
+   autoDialog=null;
+   if(visible&&!isFinishing()&&!isDestroyed()&&settings==parent)parent.show();
+  });
+  autoDialog.show();
+ }
+ void forgetPeer(String id){
+  if(id.equals(autoTarget()))selectTarget("");
+  savedPeers().edit().remove(id).apply();
+  if(!trustedPads.contains(id)&&!trustedReceivers.contains(id))prefs.edit().remove("wifiName."+id).apply();
+  if(direct!=null&&id.equals(direct.peerId))endTransport("已忘记设备");
+  refreshAuto();note("已忘记设备");
+ }
  void receiverSettings(){
-  LinearLayout boxView=row(true);boxView.setPadding(dp(14),dp(4),dp(14),dp(4));addOptions(boxView);
-  settings=new AlertDialog.Builder(this).setTitle("接收端设置").setView(boxView).setPositiveButton("完成",null).create();
+  LinearLayout body=row(true);body.setPadding(dp(20),dp(14),dp(20),dp(20));
+  TextView title=label("接收端设置",20,white);title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+  add(body,title,-1,48,0);gap(body,6);addOptions(body);gap(body,12);
+  TextView done=label("完成",15,bg);done.setBackground(box(mint,22));
+  done.setOnClickListener(v->settings.dismiss());add(body,done,-1,46,0);
+  settings=new Dialog(this);settings.requestWindowFeature(Window.FEATURE_NO_TITLE);
+  ScrollView sheet=new ScrollView(this);sheet.addView(body,-1,-2);
+  settings.setContentView(sheet);settings.setCanceledOnTouchOutside(true);
+  Window win=settings.getWindow();win.setBackgroundDrawable(box(bg,26));
+  win.setLayout(Math.min(dp(396),dp(getResources().getConfiguration().screenWidthDp-28)),WRAP_CONTENT);
   settings.show();applyWake();
  }
  void feedback(boolean tick){

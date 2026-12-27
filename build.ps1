@@ -28,9 +28,11 @@ try {
     Assert-Success
     javac -encoding UTF-8 --release 8 -classpath $PlatformJar -d "$work\classes" $sources
     Assert-Success
-    javac -encoding UTF-8 --release 8 -classpath "$work\classes" -d "$work\tests" tests\FramesTest.java
+    javac -encoding UTF-8 --release 8 -classpath "$work\classes" -d "$work\tests" tests\FramesTest.java tests\PadTrustTest.java
     Assert-Success
     java -cp "$work\classes;$work\tests" studio.glide.touch.FramesTest
+    Assert-Success
+    java -cp "$work\classes;$work\tests" studio.glide.touch.PadTrustTest
     Assert-Success
     jar cf "$work\app.jar" -C "$work\classes" .
     Assert-Success

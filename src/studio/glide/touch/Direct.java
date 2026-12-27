@@ -14,7 +14,12 @@ import javax.net.ssl.SSLSocket;
 
 final class Direct {
  final Main a;
- final boolean receiver;
+ final boolean receiver,previewOnly;
+ final String target;
+ final SharedPreferences peersSaved;
+ volatile String peerId;
+ String peerName;
+ boolean remember,returning;
  final WifiP2pManager manager;
  final Handler main=new Handler(Looper.getMainLooper());
  final Frames frames=new Frames();
@@ -32,7 +37,9 @@ final class Direct {
  final List<WifiP2pDevice> peers=new ArrayList<>();
  ArrayAdapter<String> names;
  CursorService service;
- Direct(Main activity){
+ Direct(Main activity,boolean previewOnly,String target){
+  this.target=target;peersSaved=activity.savedPeers();
+  this.previewOnly=previewOnly;
   a=activity;receiver=a.receive;manager=a.getSystemService(WifiP2pManager.class);
  }
  final BroadcastReceiver off=new BroadcastReceiver(){
@@ -67,6 +74,10 @@ final class Direct {
   manager.createGroup(channel,result(()->{ownsGroup=true;poll();},"无法创建直连组"));
  }
  void search(){
+  if(target!=null){
+   if(a.peerName(target).isEmpty()){end("请先手动连接，更新接收端名称");return;}
+   a.transportState("正在自动查找 "+a.peerName(target));scan();return;
+  }
   a.transportState("正在查找 Wi-Fi Direct 接收端");
   names=new ArrayAdapter<>(a,android.R.layout.simple_list_item_1);
   chooser=new AlertDialog.Builder(a).setTitle("寻找接收端…")
@@ -84,6 +95,15 @@ final class Direct {
    if(closed||chosen)return;
    peers.clear();peers.addAll(found.getDeviceList());
    peers.sort(Comparator.comparing(d->!d.isGroupOwner()));
+   if(target!=null){
+    WifiP2pDevice match=null;
+    for(WifiP2pDevice p:peers)if(p.isGroupOwner()&&a.peerName(target).equals(p.deviceName)){
+     if(match!=null){end("发现多个同名接收端，请手动选择");return;}
+     match=p;
+    }
+    if(match!=null){join(match);return;}
+    main.postDelayed(++tries%6==0?this::scan:this::list,850);return;
+   }
    names.clear();
    for(WifiP2pDevice p:peers)names.add((p.deviceName==null||p.deviceName.isEmpty()?p.deviceAddress:p.deviceName)+(p.isGroupOwner()?"  ·  可加入":""));
    chooser.setTitle(peers.isEmpty()?"正在搜索，请在另一端开始接收":"选择接收端");
@@ -91,7 +111,7 @@ final class Direct {
   });
  }
  void join(WifiP2pDevice d){
-  chosen=true;selected=d.deviceAddress;
+  chosen=true;selected=d.deviceAddress;peerName=d.deviceName;
   WifiP2pConfig cfg=new WifiP2pConfig();cfg.deviceAddress=selected;
   cfg.groupOwnerIntent=0;cfg.wps.setup=WpsInfo.PBC;
   a.transportState("请在接收端确认系统连接请求");
@@ -114,28 +134,46 @@ final class Direct {
      end("连接的设备与选择不符");return;
     }
     transportStarted=true;
-    a.transportState(receiver?"等待触控板加入，请接受系统连接请求":"正在建立加密连接…");
+    String wait=target==null?"等待触控板加入，请接受系统连接请求":"正在等待 "+a.peerName(target);
+    a.transportState(receiver?wait:"正在建立加密连接…");
     new Thread(()->run(info.groupOwnerAddress,g.getInterface()),"Glide Direct").start();
    });
   });
  }
  void displayCode(String code){
-  main.post(()->{if(!closed){
+  main.post(()->{if(!closed&&!connected){
    a.transportState("请核对 "+code);
    confirm=new AlertDialog.Builder(a).setTitle("在接收端核对配对码").setMessage(code+"\n\n只在两端显示相同配对码时，才在接收端允许连接。")
      .setNegativeButton("取消",(dlg,i)->end("已取消")).setCancelable(false).show();
   }});
  }
- boolean approve(String code)throws InterruptedException{
+ boolean readyToReceive(){
+  return !closed&&a.direct==this&&a.visible&&!a.getSystemService(KeyguardManager.class).isDeviceLocked();
+ }
+ boolean approve(String code,boolean knownAtPad,DataOutputStream out)throws IOException,InterruptedException{
+  preview=previewOnly||CursorService.running==null;
+  returning=knownAtPad&&PadTrust.allows(peersSaved.getAll(),peerId,preview);
+  if(!returning){out.writeByte(Pairing.VERIFY);out.flush();}
   main.post(()->{
-   if(closed||!a.visible){end("请在前台确认设备");return;}
-   preview=CursorService.running==null;
+   if(!readyToReceive()){end("请解锁设备并在前台接收");return;}
+   if(returning){
+    approved=true;confirmation.countDown();return;
+   }
+   CheckBox save=new CheckBox(a);
+   save.setText(preview?"记住设备，下次自动连接（仅预览）":"记住设备，下次自动连接并允许控制");
+   save.setChecked(true);save.setMinHeight(a.dp(48));
+   FrameLayout options=new FrameLayout(a);
+   options.setPadding(a.dp(20),a.dp(8),a.dp(20),0);options.addView(save);
    confirm=new AlertDialog.Builder(a).setTitle("配对码是否一致？").setMessage(code+"\n\n"+
-     (preview?"手势服务未开启。本次仅在 Glide 内预览指针，不执行操作。":"确认后，另一端可以在本机执行点击、拖拽、滚动和返回。要结束控制，请返回 Glide 点「停止 Wi-Fi Direct」或锁屏。"))
-     .setPositiveButton(preview?"一致，预览":"一致，允许控制",(dlg,i)->{approved=true;confirmation.countDown();})
+     (preview?"本次仅在 Glide 内预览指针，不执行操作。":"允许后，另一端可以在本机点击、拖拽、滚动和返回。返回 Glide 点「停止 Wi-Fi Direct」或锁屏即可断开。"))
+     .setView(options)
+     .setPositiveButton(preview?"一致，预览":"一致，允许控制",(dlg,i)->{
+      if(!readyToReceive()){end("请解锁设备并在前台接收");return;}
+      remember=save.isChecked();approved=true;confirmation.countDown();
+     })
      .setNegativeButton("拒绝",(dlg,i)->end("已拒绝连接")).setCancelable(false).show();
   });
-  return confirmation.await(60,TimeUnit.SECONDS)&&approved&&!closed;
+  return confirmation.await(90,TimeUnit.SECONDS)&&approved&&!closed;
  }
  void run(InetAddress owner,String iface){
   try{
@@ -166,16 +204,34 @@ final class Direct {
     main.post(()->{
      if(closed)return;
      if(confirm!=null)confirm.dismiss();
+     if(receiver&&!readyToReceive()){end("请解锁设备并在前台接收");return;}
+     if(receiver&&returning&&!PadTrust.allows(peersSaved.getAll(),peerId,preview)){
+      end("已取消信任，请重新配对");return;
+     }
      if(receiver&&!preview){
       service=CursorService.running;
       if(service==null||!a.visible||!service.show(this)){end("请解锁设备并重新开启 Glide 手势服务");return;}
       if(a.check!=null&&a.check.isShowing())service.testMode(true);
      }
+     // Save only after the pinned handshake and receiver setup both succeeded.
+     if(remember)a.rememberPeer(this);
+     if(receiver&&(remember||returning)){
+      // A group owner starts listening before the first client has joined.
+      try{manager.requestGroupInfo(channel,g->{
+       if(closed||g==null||g.getClientList().size()!=1||!peersSaved.contains(peerId))return;
+       String name=g.getClientList().iterator().next().deviceName;
+       if(name!=null&&!name.isEmpty()){
+        a.prefs.edit().putString("wifiName."+peerId,name).apply();a.refreshAuto();
+       }
+      });}catch(RuntimeException ignored){}
+     }
+     if(!receiver&&target!=null&&a.settings!=null)a.settings.dismiss();
      if(Build.VERSION.SDK_INT>=29)try{
       WifiManager wifi=a.getApplicationContext().getSystemService(WifiManager.class);
       lock=wifi.createWifiLock(WifiManager.WIFI_MODE_FULL_LOW_LATENCY,"Glide:Direct");lock.acquire();
      }catch(RuntimeException ignored){}
-     a.transportState(preview?"已连接 · 仅限应用内预览":"Wi-Fi Direct 已连接");
+     String status=target!=null?"已自动连接 "+a.peerName(target):returning?"Wi-Fi Direct 已连接 · 已信任":"Wi-Fi Direct 已连接";
+     a.transportState(preview?status+" · 仅预览":status);
     });
     DataInputStream in=new DataInputStream(s.getInputStream());
     DataOutputStream out=new DataOutputStream(s.getOutputStream());
@@ -194,7 +250,7 @@ final class Direct {
     }else{
      new Thread(()->{
       try{while(!closed)if(in.readInt()!=Frames.HEARTBEAT)break;}catch(IOException ignored){}
-      if(!closed)end("接收端已断开");
+      if(!closed)disconnected("接收端已断开");
      },"Glide monitor").start();
      long next=0;
      while(!closed){
@@ -208,8 +264,18 @@ final class Direct {
     }
    }
   }catch(Exception e){
-   if(!closed){android.util.Log.w("GlideDirect","Transport",e);end(connected?"Wi-Fi Direct 已断开":"配对未完成，请检查两端连接后重试");}
+   if(!closed){
+    if(connected)disconnected("Wi-Fi Direct 已断开");
+    else{android.util.Log.w("GlideDirect","Transport",e);end("配对未完成，请检查两端连接后重试");}
+   }
   }finally{closeSocket(tcp);}
+ }
+ void disconnected(String reason){
+  main.post(()->{
+   if(closed||a.direct!=this)return;
+   a.endTransport(reason);
+   if(target!=null&&target.equals(a.autoTarget()))a.scheduleAuto();
+  });
  }
  void end(String reason){main.post(()->{if(!closed&&a.direct==this)a.endTransport(reason);});}
  static void closeSocket(Closeable c){try{if(c!=null)c.close();}catch(Exception ignored){}}

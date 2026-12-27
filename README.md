@@ -6,7 +6,7 @@
 
 把 Android 手机变成无线或有线触控板。单指移动光标，双指滚动页面，长按拖动文件。手机和平板共用一个 APK，打开右上角齿轮就能切换角色。
 
-**[下载 Glide 3.3.0 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.3.0/Glide-3.3.0.apk)**　·　[版本记录与校验文件](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
+**[下载 Glide 3.4.0 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.4.0/Glide-3.4.0.apk)**　·　[版本记录与校验文件](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
 
 适用于 Android 9 及以上版本。应用内不需要登录账号，触控数据在设备间传输。
 
@@ -16,6 +16,14 @@
 | 横竖屏跟随系统旋转，默认隐藏左右键 | 调节灵敏度、震动或打开独立按键 |
 
 ## 更新日志
+
+### [3.4.0](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.4.0)
+
+- Wi-Fi Direct 新增「记住设备」。首次核对配对码后，两端会保存对方的证书指纹。后续连接仍会验证双方身份，验证通过后无需再核对配对码。
+- 手机和平板的齿轮菜单均新增「自动连接」。可以选择已配对的设备、切回手动连接，或在「管理」里忘记设备。
+- 自动连接页面和接收端设置改用与触控板一致的深色圆角面板。
+
+**从 3.3.0 升级**　先断开直连，再在两端覆盖安装同一个 3.4.0 APK。Wi-Fi Direct 配对协议已更新，两端都要升级并完成一次配对。3.2.1 用户请先阅读下方的迁移说明。
 
 ### [3.3.0](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.3.0)
 
@@ -44,7 +52,7 @@
 1. 在两台设备安装同一个 APK，打开 Wi-Fi 和系统定位开关，按提示允许「附近设备」。无需连接同一路由器。
 2. **平板**选择「接收端 → Wi-Fi Direct → 开始接收」。如需在其他应用操作，点「去开启」，在「已下载的应用 / Downloaded apps」中打开「Glide · Wi-Fi 触控」，再返回 Glide。想先试手感可以选「仅预览」。
 3. **手机**点右上角齿轮，选择「触控板 → Wi-Fi Direct → 搜索接收端」，点选平板。平板出现系统邀请时，确认来自自己的手机再接受。
-4. 核对两端配对码。只有两边完全一致时，才在平板允许控制。手机点「返回触控板」，在点阵上滑动即可。
+4. 核对两端配对码。只有完全一致时，才在平板点「一致，允许控制」。默认勾选「记住设备」，取消勾选可仅授权本次。手机点「返回触控板」即可开始操作。
 5. 结束时，在平板上返回 Glide，点「停止 Wi-Fi Direct」。手机切到后台或任一设备锁屏也会断开连接。
 
 | 接收端 | 功能测试 |
@@ -53,6 +61,15 @@
 | 「功能测试」就在连接按钮旁 | 图中已收到移动和左击，继续右击并向上、向下滑动即可完成五项测试 |
 
 > **权限说明**　Wi-Fi 模式由接收端绘制指针，优先使用本机的系统箭头资源。无障碍服务可执行点按、滑动、拖动和返回，不请求读取窗口内容。仅向信任的设备授权。无需跨应用控制时，可以在系统设置中关闭该服务。仅预览时，指令只在 Glide 内显示和测试。
+
+### 自动连接与设备管理
+
+首次记住设备后，双方默认把对方设为自动连接目标。让手机保留「触控板」、平板保留「接收端」，两端都选 Wi-Fi Direct。下次依次打开两端的 Glide 即可，先打开哪一端都可以。首次配对时的「仅预览」不会自动升级为控制权限。Android 仍可能要求确认系统连接邀请。
+
+- **切换设备**　两端分别点「齿轮 → 自动连接」，选中对方的设备卡片，点「完成」。当前设备名称用于搜索，实际连接时校验证书。设备改名或附近有多个同名接收端时，可关闭自动连接后手动搜索。
+- **只保留配对记忆**　关掉「自动连接」并点「完成」。下次需手动开始接收或搜索，已信任的设备无需再次核对配对码。
+- **撤销信任**　点「自动连接 → 管理 → 忘记」，确认后会断开该设备。下次手动连接需重新核对配对码。清除应用数据或重装后也需重新配对。
+- **暂时断开**　按「停止 Wi-Fi Direct」或「断开连接」。再次打开应用时，仍会按已保存的自动连接设置尝试连接。
 
 ### 蓝牙 HID
 
@@ -104,7 +121,7 @@
 .\build.ps1
 ```
 
-脚本会编译 Java 源码、运行鼠标报告测试、打包、签名并验证 `build\Glide.apk`。工具不在默认位置时可指定 `-BuildTools` 和 `-PlatformJar` 的绝对路径。构建过程无需 Gradle。
+脚本会编译 Java 源码、运行鼠标报告和配对授权测试、打包、签名并验证 `build\Glide.apk`。工具不在默认位置时可指定 `-BuildTools` 和 `-PlatformJar` 的绝对路径。构建过程无需 Gradle。
 
 首次构建会在本机 `.build/` 生成独立签名密钥及密码。请妥善备份，切勿提交。自签版本与 Release 签名不同，不能直接相互覆盖安装。
 
@@ -112,6 +129,7 @@
 |---|---|
 | [Main.java](src/studio/glide/touch/Main.java) | 角色、全屏触控、手势设置、蓝牙 HID |
 | [Direct.java](src/studio/glide/touch/Direct.java) · [Pairing.java](src/studio/glide/touch/Pairing.java) | Wi-Fi Direct、配对与 TLS 传输 |
+| [AutoConnectDialog.java](src/studio/glide/touch/AutoConnectDialog.java) · [PadTrust.java](src/studio/glide/touch/PadTrust.java) · [PadTrustTest.java](tests/PadTrustTest.java) | 自动连接、设备信任和授权范围测试 |
 | [Cable.java](src/studio/glide/touch/Cable.java) · [Frames.java](src/studio/glide/touch/Frames.java) | USB 鼠标与输入报告 |
 | [CursorService.java](src/studio/glide/touch/CursorService.java) · [MouseIcon.java](src/studio/glide/touch/MouseIcon.java) | 手势执行、指针绘制 |
 | [CheckPage.java](src/studio/glide/touch/CheckPage.java) · [FramesTest.java](tests/FramesTest.java) | 实机测试页与报告编码测试 |
