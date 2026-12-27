@@ -9,9 +9,10 @@ import android.widget.*;
 /** Receives native USB/Bluetooth mouse events, or decoded Wi-Fi commands in an isolated test surface. */
 final class CheckPage extends Dialog {
  final Main a;
- final String[] labels={"移动","左键","右键","上滑","下滑"};
- final int[] total=new int[5];
- final TextView[] values=new TextView[5], captions=new TextView[5];
+ final String[] labels={"移动","左键","右键","上滑","下滑","左滑","右滑"};
+ final int count;
+ final int[] total=new int[labels.length];
+ final TextView[] values=new TextView[labels.length], captions=new TextView[labels.length];
  final TextView progress,details;
  final Board board;
  final int slate=0xff1b2931;
@@ -21,7 +22,7 @@ final class CheckPage extends Dialog {
  long flash;
  CheckPage(Main owner){
   super(owner,android.R.style.Theme_Material_NoActionBar);
-  a=owner;
+  a=owner;count=a.mode==Main.WIFI?7:5;
   getWindow().setStatusBarColor(a.bg);getWindow().setNavigationBarColor(a.bg);
   LinearLayout root=a.row(true);root.setBackgroundColor(a.bg);
   int edge=a.dp(14);
@@ -31,16 +32,16 @@ final class CheckPage extends Dialog {
    v.setPadding(edge+pad.left,a.dp(6)+pad.top,edge+pad.right,a.dp(6)+pad.bottom);return i;});
   LinearLayout top=a.row(false);
   TextView back=a.label("‹  返回",15,a.mint);back.setOnClickListener(v->dismiss());a.add(top,back,64,-1,0);
-  progress=a.label("功能测试   0 / 5",17,a.white);a.add(top,progress,0,-1,1);
+  progress=a.label("功能测试   0 / "+count,17,a.white);a.add(top,progress,0,-1,1);
   TextView reset=a.label("重置",14,a.mint);reset.setOnClickListener(v->reset());a.add(top,reset,60,-1,0);
   a.add(root,top,-1,44,0);
   LinearLayout indicators=a.row(false);
-  for(int i=0;i<5;i++){
+  for(int i=0;i<count;i++){
    LinearLayout col=a.row(true);
    col.setGravity(Gravity.CENTER);col.setBackground(a.box(slate,14));
    values[i]=a.label("0",17,a.white);captions[i]=a.label(labels[i],12,a.muted);
    a.add(col,values[i],-1,25,0);a.add(col,captions[i],-1,20,0);
-   a.add(indicators,col,0,-1,1);if(i<4)a.gap(indicators,5);
+   a.add(indicators,col,0,-1,1);if(i<count-1)a.gap(indicators,5);
   }
   a.add(root,indicators,-1,60,0);a.gap(root,9);
   board=new Board();a.add(root,board,-1,0,1);
@@ -55,23 +56,24 @@ final class CheckPage extends Dialog {
   show();a.wake(getWindow());getWindow().setLayout(-1,-1);
   if(CursorService.running!=null)CursorService.running.testMode(true);
  }
+ String directions(){return count==7?"上下左右滑动":"上下滑动";}
  void reset(){
-  for(int i=0;i<5;i++){
+  for(int i=0;i<count;i++){
    total[i]=0;values[i].setText("0");values[i].setTextColor(a.white);
    captions[i].setText(labels[i]);captions[i].setTextColor(a.muted);
    ((View)values[i].getParent()).setBackground(a.box(slate,14));
   }
   done=keys=0;last=-1;flash=0;scrollPosition=0;x=y=-1;
   board.length=0;
-  progress.setText("功能测试   0 / 5");
-  details.setText(a.modesList[a.mode]+"  ·  在点阵区移动，双指上下滑动");
+  progress.setText("功能测试   0 / "+count);
+  details.setText(a.modesList[a.mode]+"  ·  在点阵区移动，双指"+directions());
   board.invalidate();
  }
  void mark(int i,int amount){
   if(amount<1)return;
   if(total[i]==0){
-   done++;progress.setText((done==5?"全部通过":"功能测试")+"   "+done+" / 5");
-   values[i].setTextColor(a.mint);captions[i].setTextColor(a.mint);captions[i].setText("✓ "+labels[i]);
+   done++;progress.setText((done==count?"全部通过":"功能测试")+"   "+done+" / "+count);
+   values[i].setTextColor(a.mint);captions[i].setTextColor(a.mint);if(count==5)captions[i].setText("✓ "+labels[i]);
    ((View)values[i].getParent()).setBackground(a.box(0xff193e39,14));
   }
   total[i]+=amount;
@@ -105,9 +107,24 @@ final class CheckPage extends Dialog {
   if(!isShowing())return;
   network=true;
   if(x<0){x=board.getWidth()*.5f;y=board.getHeight()*.5f;}
-  int dx=(byte)(frame>>>16),dy=(byte)(frame>>>8);
-  buttons(frame>>>24);wheel((byte)frame);
-  position(x+dx*a.scale*1.45f,y+dy*a.scale*1.45f,dx!=0||dy!=0);
+  int type=frame>>>24,dx=Frames.dx(frame),dy=Frames.dy(frame);
+  if(type==Frames.PREVIOUS||type==Frames.NEXT){
+   details.setText(type==Frames.PREVIOUS?"已收到四指右滑 · 上一个应用":"已收到四指左滑 · 下一个应用");
+   return;
+  }
+  if(type==Frames.HOME||type==Frames.RECENTS){
+   details.setText(type==Frames.HOME?"已收到三指上滑 · 返回桌面":"已收到三指悬停 · 最近任务");
+   return;
+  }
+  if(type==Frames.PAN_END)return;
+  if(type==Frames.PAN){
+   if(dx!=0)mark(dx<0?5:6,1);
+   else wheel(Math.signum(dy));
+   position(x,y,false);
+  }else{
+   buttons(type);
+   position(x+dx*a.scale/Frames.UNIT,y+dy*a.scale/Frames.UNIT,dx!=0||dy!=0);
+  }
  }
  boolean handle(MotionEvent e){
   if(!e.isFromSource(InputDevice.SOURCE_MOUSE))return false;
@@ -152,7 +169,7 @@ final class CheckPage extends Dialog {
    if(x<0){
     ink.setColor(a.white);c.drawText("把光标移入点阵区",w/2,h/2-4*d,ink);
     ink.setTextSize(12*d);ink.setColor(a.muted);
-    c.drawText("左右键分别点击，双指上下滑动",w/2,h/2+19*d,ink);
+    c.drawText("左右键分别点击，双指"+directions(),w/2,h/2+19*d,ink);
    }
    ink.setStrokeWidth(2*d);ink.setStrokeCap(Paint.Cap.ROUND);
    for(int j=1;j<Math.min(length,xs.length);j++){
@@ -171,7 +188,7 @@ final class CheckPage extends Dialog {
    for(int i=0;i<9;i++)c.drawCircle(w-16*d,h*(i+1)/10f,2*d,ink);
    ink.setColor(a.mint);c.drawCircle(w-16*d,h*(.5f+.38f*(float)Math.tanh(scrollPosition*.15)),4*d,ink);
    if(last>0&&SystemClock.uptimeMillis()-flash<640){
-    ink.setTextSize(16*d);c.drawText(last==3?"↑ 上滑":last==4?"↓ 下滑":labels[last]+"点击",w/2,27*d,ink);
+    ink.setTextSize(16*d);c.drawText(last==3?"↑ 上滑":last==4?"↓ 下滑":last==5?"← 左滑":last==6?"→ 右滑":labels[last]+"点击",w/2,27*d,ink);
     postInvalidateDelayed(650);
    }
   }

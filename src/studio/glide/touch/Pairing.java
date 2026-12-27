@@ -12,7 +12,7 @@ import javax.net.ssl.*;
  * possession of their keys before pairing decisions or input are exchanged. */
 final class Pairing {
  static final String ALIAS="GlideDirect-v1";
- static final int HELLO=0x474c4404;
+ static final int HELLO=0x474c4407;
  static final int VERIFY=1,ONCE=2,REMEMBER=3;
  static KeyStore identity()throws Exception{
   KeyStore ks=KeyStore.getInstance("AndroidKeyStore");ks.load(null);

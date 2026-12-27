@@ -165,7 +165,7 @@ final class Direct {
    FrameLayout options=new FrameLayout(a);
    options.setPadding(a.dp(20),a.dp(8),a.dp(20),0);options.addView(save);
    confirm=new AlertDialog.Builder(a).setTitle("配对码是否一致？").setMessage(code+"\n\n"+
-     (preview?"本次仅在 Glide 内预览指针，不执行操作。":"允许后，另一端可以在本机点击、拖拽、滚动和返回。返回 Glide 点「停止 Wi-Fi Direct」或锁屏即可断开。"))
+     (preview?"本次仅在 Glide 内预览指针，不执行操作。":"允许后，另一端可以在本机点击、拖拽、滚动、返回、回到桌面、打开最近任务和切换应用。返回 Glide 点「停止 Wi-Fi Direct」或锁屏即可断开。"))
      .setView(options)
      .setPositiveButton(preview?"一致，预览":"一致，允许控制",(dlg,i)->{
       if(!readyToReceive()){end("请解锁设备并在前台接收");return;}
@@ -239,7 +239,7 @@ final class Direct {
      while(!closed){
       int frame=in.readInt();
       if(frame==Frames.HEARTBEAT){out.writeInt(frame);out.flush();continue;}
-      if((frame>>>24)>3)throw new IOException("invalid frame");
+      if(!Frames.validWifi(frame))throw new IOException("invalid frame");
       main.post(()->{
        if(closed)return;
        if(a.visible&&a.check!=null&&a.check.isShowing())a.check.receive(frame);

@@ -6,16 +6,26 @@
 
 把 Android 手机变成无线或有线触控板。单指移动光标，双指滚动页面，长按拖动文件。手机和平板共用一个 APK，打开右上角齿轮就能切换角色。
 
-**[下载 Glide 3.4.0 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.4.0/Glide-3.4.0.apk)**　·　[版本记录与校验文件](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
+**[下载 Glide 3.5.0 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.5.0/Glide-3.5.0.apk)**　·　[版本记录与校验文件](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
 
 适用于 Android 9 及以上版本。应用内不需要登录账号，触控数据在设备间传输。
 
 | 全屏触控板 | 齿轮菜单 |
 |:---:|:---:|
-| ![横屏全屏点阵触控板，右上角为齿轮按钮](docs/touchpad.png) | ![连接、灵敏度、常亮和震动强度设置](docs/options.png) |
-| 横竖屏跟随系统旋转，默认隐藏左右键 | 调节灵敏度、震动或打开独立按键 |
+| ![横屏全屏点阵触控板，右上角为齿轮按钮](docs/touchpad.png) | ![连接、灵敏度、三指与四指手势开关、震动强度设置](docs/options.png) |
+| 横竖屏跟随系统旋转，默认隐藏左右键 | 调节灵敏度，分别开启三指和四指手势 |
 
 ## 更新日志
+
+### [3.5.0](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.5.0)
+
+- Wi-Fi Direct 支持双指左右滑动，可在支持横滑的桌面、相册和列表中翻页。双指上下滑动也改为连续拖动。起滑方向决定本次滑动的轴向，光标保持原位。
+- 单指移动改为随速度变化的加速曲线，慢移时更容易对准小目标，快滑时光标走得更远。沿用齿轮菜单里的「灵敏度」。
+- 新增可选的「三指手势」。在手机齿轮菜单里开启后，三指上滑松手回到平板桌面，上滑后停住约 0.4 秒打开最近任务。默认关闭。
+- 新增独立的「四指手势」开关，默认关闭。开启后，四指右滑切到上一个应用，左滑切到下一个。平板需支持底部横滑切换应用。
+- Wi-Fi 功能测试增加左滑和右滑。蓝牙和 USB 仍使用原有的鼠标报告。
+
+**从 3.4.0 升级**　新版 Wi-Fi 输入协议需要两端同时更新。先断开直连，再在手机和平板上覆盖安装同一个 APK。原有配对、自动连接和灵敏度设置都会保留，无需新增权限。
 
 ### [3.4.0](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.4.0)
 
@@ -58,9 +68,9 @@
 | 接收端 | 功能测试 |
 |:---:|:---:|
 | ![Wi-Fi Direct 接收页](docs/receiver.png) | ![接收端记录指针轨迹、坐标和左右键及滚动次数](docs/test.png) |
-| 「功能测试」就在连接按钮旁 | 图中已收到移动和左击，继续右击并向上、向下滑动即可完成五项测试 |
+| 「功能测试」就在连接按钮旁 | Wi-Fi 的七项测试包括移动、左右键和四个方向的滑动 |
 
-> **权限说明**　Wi-Fi 模式由接收端绘制指针，优先使用本机的系统箭头资源。无障碍服务可执行点按、滑动、拖动和返回，不请求读取窗口内容。仅向信任的设备授权。无需跨应用控制时，可以在系统设置中关闭该服务。仅预览时，指令只在 Glide 内显示和测试。
+> **权限说明**　Wi-Fi 模式由接收端绘制指针，优先使用本机的系统箭头资源。无障碍服务可执行点按、滑动、拖动、返回、回到桌面、打开最近任务和切换应用，不请求读取窗口内容。仅向信任的设备授权。无需跨应用控制时，可以在系统设置中关闭该服务。仅预览时，指令只在 Glide 内显示和测试。
 
 ### 自动连接与设备管理
 
@@ -87,12 +97,22 @@
 
 | 在触控板上操作 | 接收端效果 |
 |---|---|
-| 单指滑动 | 移动光标 |
+| 单指滑动 | 移动光标。Wi-Fi 模式下，滑动越快，光标移动的倍率越高 |
 | 单指轻点 | 左键点击 |
 | 两指同时轻点 | 蓝牙、USB 发送右键，Wi-Fi 模式执行系统返回 |
 | 两指上下滑动 | 滚动页面 |
-| 三指或四指触控 | 触控板同时显示最多四个触点。从第三指落下到全部抬起，仅显示触点，不发送新的移动、点击或滚动操作 |
+| 两指左右滑动 | Wi-Fi 模式下，先将光标移到目标区域，再用双指同向滑动。可翻桌面、切换照片或滚动横向列表，具体取决于目标应用 |
+| 三指上滑后松手 | 开启「三指手势」后回到平板桌面 |
+| 三指上滑后停住 | 保持三指接触约 0.4 秒，打开平板最近任务。松手不会再回到桌面 |
+| 四指右滑 | 切到上一个应用 |
+| 四指左滑 | 切到下一个应用。想切回刚才的应用，可以在右滑后紧接着左滑 |
 | 长按后移动 | 拖拽。也可以打开「显示左右键」，按住左键再移动 |
+
+**开启多指手势**　手机选择「触控板 → Wi-Fi Direct」，点右上角齿轮。三指和四指开关相互独立，默认均关闭。关闭时对应的手势只显示触点。第四指加入会取消尚未触发的三指手势。蓝牙、USB 仍只显示三指和四指触点。在接收端「功能测试」页可以查看收到的手势指令，不会离开测试页。
+
+**四指切换应用**　接收端需运行 Android 10 或更高版本，并启用支持底部横滑的全面屏手势。可以先在平板底边直接左右滑动试试。可切换的应用和顺序由系统决定，切换后等待较久，反向滑动可能无法回到刚才的应用。此时可用三指上滑悬停打开最近任务。
+
+Wi-Fi 模式会按时间顺序处理触控采样，并以 1/16 dp 为单位传输位移。单指平滑算法参考 [1€ Filter](https://gery.casiez.net/1euro/)，低速时抑制抖动，高速时减少滞后。指针加速使用 Glide 自己的曲线，双指滑动不受指针加速影响。
 
 右上角齿轮可调灵敏度、显示左右键，或选择关闭、轻、中、强四档震动。双指滚动震动默认关闭，反馈强度取决于设备和系统设置。两种角色都能单独设置前台屏幕常亮，默认开启，不会修改系统休眠时间。
 
@@ -109,9 +129,9 @@
 
 - **已连接但看不到光标**　蓝牙模式下，保持 Glide 在前台，在接收端取消旧配对，再从 Glide 重新配对。Wi-Fi 模式下，检查是否只选择了预览，开启手势服务后重新连接。
 - **搜不到平板**　先在平板点「开始接收」。检查 Wi-Fi、定位开关和附近设备权限。如果系统已有其他 Wi-Fi Direct 连接，先结束该连接。若升级时断开后仍提示已有直连组，请确认没有其他设备使用直连，再关闭并重新打开接收端 Wi-Fi。
-- **不知道哪一步出了问题**　打开接收端「功能测试」，将光标移入点阵，分别左击、右击，再双指向上和向下滑动。测试页只记录右击，不会因右击退出。Wi-Fi 在此页检测收到的指令，蓝牙和 USB 检测系统派发的鼠标事件。
+- **不知道哪一步出了问题**　打开接收端「功能测试」，将光标移入点阵，分别左击、右击，再双指向上和向下滑动。Wi-Fi 模式还需分别左滑和右滑。测试页只记录右击，不会因右击退出。Wi-Fi 在此页检测收到的指令，蓝牙和 USB 检测系统派发的鼠标事件。
 
-实测设备为 OPPO Find X8s 和 OPPO Pad Mini，系统为 ColorOS 17。蓝牙和 Wi-Fi Direct 均在接收端完成了五项操作测试。单次 5 GHz Wi-Fi Direct 测试的 20 个网络包均收到回复，平均往返 4.26 ms。该数值不包含手势处理与屏幕刷新时间，也不代表其他设备上的表现。
+实测设备为 OPPO Find X8s 和 OPPO Pad Mini，系统为 ColorOS 17。Wi-Fi Direct 已通过接收端七项操作测试，并在测试页外验证了双指横滑、三指回桌面与打开最近任务、四指在 Glide 和系统设置之间往返切换。蓝牙此前已通过五项操作测试。单次 5 GHz Wi-Fi Direct 测试的 20 个网络包均收到回复，平均往返 4.26 ms。该数值不包含手势处理与屏幕刷新时间，也不代表其他设备上的表现。
 
 ## 从源码构建
 
@@ -121,7 +141,7 @@
 .\build.ps1
 ```
 
-脚本会编译 Java 源码、运行鼠标报告和配对授权测试、打包、签名并验证 `build\Glide.apk`。工具不在默认位置时可指定 `-BuildTools` 和 `-PlatformJar` 的绝对路径。构建过程无需 Gradle。
+脚本会编译 Java 源码、运行鼠标报告、Wi-Fi 触控和配对授权测试、打包、签名并验证 `build\Glide.apk`。工具不在默认位置时可指定 `-BuildTools` 和 `-PlatformJar` 的绝对路径。构建过程无需 Gradle。
 
 首次构建会在本机 `.build/` 生成独立签名密钥及密码。请妥善备份，切勿提交。自签版本与 Release 签名不同，不能直接相互覆盖安装。
 
@@ -131,6 +151,8 @@
 | [Direct.java](src/studio/glide/touch/Direct.java) · [Pairing.java](src/studio/glide/touch/Pairing.java) | Wi-Fi Direct、配对与 TLS 传输 |
 | [AutoConnectDialog.java](src/studio/glide/touch/AutoConnectDialog.java) · [PadTrust.java](src/studio/glide/touch/PadTrust.java) · [PadTrustTest.java](tests/PadTrustTest.java) | 自动连接、设备信任和授权范围测试 |
 | [Cable.java](src/studio/glide/touch/Cable.java) · [Frames.java](src/studio/glide/touch/Frames.java) | USB 鼠标与输入报告 |
+| [WifiMotion.java](src/studio/glide/touch/WifiMotion.java) · [WifiMotionTest.java](tests/WifiMotionTest.java) | Wi-Fi 指针平滑、加速和手势测试 |
+| [NavigationGesture.java](src/studio/glide/touch/NavigationGesture.java) | 三指上滑与悬停、四指横滑和取消判定 |
 | [CursorService.java](src/studio/glide/touch/CursorService.java) · [MouseIcon.java](src/studio/glide/touch/MouseIcon.java) | 手势执行、指针绘制 |
 | [CheckPage.java](src/studio/glide/touch/CheckPage.java) · [FramesTest.java](tests/FramesTest.java) | 实机测试页与报告编码测试 |
 

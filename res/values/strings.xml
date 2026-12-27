@@ -1,3 +1,3 @@
 <resources>
-<string name="gesture_info">仅用于 Wi-Fi Direct 接收端。首次授权后可记住触控板。连接时显示指针，并把触控操作转为点按、滑动和返回。不读取屏幕文字或窗口内容。要结束控制，请返回 Glide 点「停止 Wi-Fi Direct」或锁屏。</string>
+<string name="gesture_info">仅用于 Wi-Fi Direct 接收端。首次授权后可记住触控板。连接时显示指针，并把触控操作转为点按、滑动、返回、回到桌面、打开最近任务和切换应用。不读取屏幕文字或窗口内容。要结束控制，请返回 Glide 点「停止 Wi-Fi Direct」或锁屏。</string>
 </resources>
