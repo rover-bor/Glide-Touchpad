@@ -1,0 +1,800 @@
+package studio.glide.touch;
+import android.app.*;
+import android.bluetooth.*;
+import android.content.*;
+import android.graphics.*;
+import android.graphics.drawable.GradientDrawable;
+import android.os.*;
+import android.net.wifi.WifiManager;
+import android.provider.Settings;
+import android.view.*;
+import android.widget.*;
+import static android.bluetooth.BluetoothProfile.*;
+import static android.view.ViewGroup.LayoutParams.*;
+import static android.Manifest.permission.*;
+import java.util.*;
+import java.io.*;
+
+public class Main extends Activity {
+ final int bg=0xff0e1319, panel=0xff192129, mint=0xff83f5cf, white=0xffeef5f8, muted=0xffa4b5c2;
+ BluetoothAdapter bt;
+ BluetoothHidDevice hid;
+ BluetoothDevice host,pending;
+ boolean ready,opening,registering,boot,visible;
+ String status="连接设备";
+ TextView link,diag;
+ int sent,failedReports,gestures;
+ int mode;
+ static final int BT=0,WIFI=1,USB=2;
+ final String[] modesList={"蓝牙","Wi-Fi Direct","USB 直连"};
+ Direct direct;
+ Cable cable;
+ CursorService.Pointer demo;
+ CheckPage check;
+ String transportMessage="";
+ TextView hand;
+ boolean active(){return direct!=null||cable!=null;}
+ boolean linked(){return mode==BT?host!=null&&ready:mode==WIFI?direct!=null&&direct.connected:cable!=null&&cable.connected;}
+ void transportState(String detail){
+  transportMessage=detail;
+  android.util.Log.i("GlideDirect",detail.startsWith("请核对")?"verification":detail);
+  updateTransport();
+ }
+ void updateTransport(){
+  if(mode==BT)return;
+  String prompt=mode==WIFI?"搜索接收端":"选择 USB 设备";
+  if(receive){
+   receiverStatus.setText(transportMessage.isEmpty()?(mode==USB?"等待手机通过 USB 注册鼠标":"等待建立直连"):transportMessage);
+   if(mode==WIFI){
+    action.setText(active()?"停止 Wi-Fi Direct":"开始接收");
+    hand.setText(canControl()?"✓  无障碍已开启 · 管理":"开启无障碍，控制其他应用  ›");
+    boolean preview=direct!=null&&direct.preview&&direct.connected;
+    hand.setVisibility(!active()||preview?View.VISIBLE:View.GONE);
+    hand.setTextColor(canControl()?mint:0xffffd597);
+    hand.setBackground(box(canControl()?0xff223438:0xff3c3025,16));
+    demo.setVisibility(direct!=null&&direct.preview&&direct.connected?View.VISIBLE:View.GONE);
+   }
+  }else{
+   link.setText(active()?(linked()?"断开连接":"取消连接"):prompt);
+   link.setBackground(box(linked()?0xff22443f:mint,24));link.setTextColor(linked()?mint:bg);
+   diag.setText(transportMessage.isEmpty()?(mode==USB?"触控板端需开启 OTG，使用 USB 数据线":"请先在接收端点「开始接收」"):transportMessage);
+  }
+ }
+ void endTransport(String reason){
+  if(direct!=null){direct.close();direct=null;}
+  if(cable!=null){cable.close();cable=null;}
+  transportState(reason);
+  if(visible&&!receive&&settings!=null&&!settings.isShowing()&&!reason.isEmpty())note(reason);
+ }
+ void changeMode(int m){
+  if(mode==m)return;
+  awaitingService=false;
+  if(!receive)release();
+  menuRequested=pairing=false;resumeTarget=null;
+  if(mode==BT){
+   if(receive)stopService(new Intent(this,Link.class));
+   else{if(host!=null&&hid!=null)hid.disconnect(host);clear();}
+  }else endTransport("");
+  mode=m;transportMessage="";prefs.edit().putInt("mode",mode).apply();render();
+  if(!receive&&mode==BT)init();
+ }
+ void addTransports(LinearLayout root){
+  LinearLayout group=row(false);group.setBackground(box(0xff101a22,20));group.setPadding(dp(3),dp(3),dp(3),dp(3));
+  for(int i=0;i<3;i++){
+   final int tab=i;
+   TextView b=label(modesList[i],13,i==mode?mint:muted);
+   b.setSelected(i==mode);
+   if(i==mode)b.setBackground(box(0xff22443f,18));b.setOnClickListener(v->changeMode(tab));
+   add(group,b,0,-1,i==1?1.45f:1);
+  }
+  gap(root,8);add(root,group,-1,46,0);
+ }
+ boolean awaitingService,previewAfterPermission;
+ boolean canControl(){return CursorService.running!=null;}
+ void openGesturePage(boolean resume){
+  if(active())endTransport("已结束预览，开启后请重新连接");
+  awaitingService=resume;
+  Intent downloaded=new Intent("oplus.intent.action.settings.ACCESSIBILITY_DOWNLOAD").setPackage("com.android.settings");
+  try{startActivity(downloaded);}
+  catch(ActivityNotFoundException|SecurityException e){
+   try{startActivity(new Intent(Settings.ACTION_ACCESSIBILITY_SETTINGS));}
+   catch(Exception unavailable){awaitingService=false;note("请前往系统设置 → 无障碍 → 已下载的应用");}
+  }
+ }
+ void gesturesSettings(){gesturePrompt(false);}
+ void gesturePrompt(boolean begin){
+  boolean on=canControl();
+  boolean preview=direct!=null&&direct.preview;
+  AlertDialog.Builder ui=new AlertDialog.Builder(this)
+   .setTitle(on?"Wi-Fi 触控已就绪":"控制其他应用需要无障碍权限")
+   .setMessage((on?"你已开启「Glide · Wi-Fi 触控」。":(preview?"本次连接只能在 Glide 内预览。开启前会结束本次预览。\n\n":"")+
+      "在「已下载的应用 / Downloaded apps」选择「Glide · Wi-Fi 触控」，手动打开服务并返回。无需开启快捷方式。")+
+      "\n\n核对配对码并同意后，另一台设备可在本机点击、滚动、拖动和返回。Glide 不请求读取窗口内容。可随时点悬浮的「停止」。")
+   .setPositiveButton(on?"管理服务":"去开启",(d,i)->openGesturePage(!on&&(begin||preview)))
+   .setNegativeButton("取消",null);
+  if(begin&&!on)ui.setNeutralButton("仅预览",(d,i)->beginTransport(true));
+  ui.show();
+ }
+ void startTransport(){beginTransport(false);}
+ void beginTransport(boolean previewOnly){
+  if(active()){endTransport("连接已停止");return;}
+  if(mode==BT){if(receive)receiverMenu();else connectMenu();return;}
+  if(mode==USB){
+   if(receive)return;
+   cable=new Cable(this);transportState("选择设备并允许 USB 访问");cable.start();return;
+  }
+  if(receive&&!previewOnly&&!canControl()){gesturePrompt(true);return;}
+  String permission=Build.VERSION.SDK_INT>=33?NEARBY_WIFI_DEVICES:ACCESS_FINE_LOCATION;
+  if(checkSelfPermission(permission)!=0){
+   previewAfterPermission=previewOnly;
+   requestPermissions(Build.VERSION.SDK_INT>=33?new String[]{permission}:new String[]{ACCESS_COARSE_LOCATION,permission},8);return;
+  }
+  WifiManager wifi=getApplicationContext().getSystemService(WifiManager.class);
+  if(wifi==null||!wifi.isWifiEnabled()){transportState("请打开 Wi-Fi 后重试");return;}
+  if(!getSystemService(android.location.LocationManager.class).isLocationEnabled()){
+   transportState("请打开系统定位开关后重试");return;
+  }
+  direct=new Direct(this);transportState("准备 Wi-Fi Direct…");direct.start();
+ }
+
+ void stats(){
+  if(receive)return;
+  if(mode!=BT){updateTransport();return;}
+  String info=!ready?"鼠标服务未就绪":host==null?"等待蓝牙鼠标连接":(boot?"Boot":"HID")+" · 触摸 "+gestures+" · 已提交 "+sent+" · 失败 "+failedReports;
+  syncLink();diag.setText(info);
+  diag.setTextColor(failedReports>0?0xffffb380:muted);
+  android.util.Log.i("GlideHID",info);
+ }
+ void testPointer(){
+  if(!linked()){note("请先建立连接");return;}
+  int targetMode=mode;
+  BluetoothDevice target=host;
+  for(int i=0;i<64;i++){
+   final int step=i;
+   timer.postDelayed(()->{
+    if(!receive&&visible&&mode==targetMode&&linked()&&host==target&&pad.count==0&&(held|drag|pulse)==0)
+     send(step<16||step>=48?10:-10,0,0);
+    if(step==63)stats();
+   },i*22);
+  }
+ }
+ Pad pad;
+ SharedPreferences prefs;
+ float scale;
+ int speed,held,drag,pulse;
+ Handler timer=new Handler(Looper.getMainLooper());
+ int dp(float n){return Math.round(n*scale);}
+ GradientDrawable box(int color,int radius){
+  GradientDrawable g=new GradientDrawable();g.setColor(color);g.setCornerRadius(dp(radius));return g;
+ }
+ LinearLayout row(boolean vertical){
+  LinearLayout l=new LinearLayout(this);l.setOrientation(vertical?1:0);l.setGravity(Gravity.CENTER_VERTICAL);return l;
+ }
+ TextView label(String s,int size,int color){
+  TextView t=new TextView(this);t.setText(s);t.setTextSize(size);t.setTextColor(color);
+  t.setGravity(Gravity.CENTER);t.setSingleLine();t.setTypeface(Typeface.create("sans-serif-medium",0));return t;
+ }
+ void add(LinearLayout l,View v,int w,int h,float weight){
+  l.addView(v,new LinearLayout.LayoutParams(w>0?dp(w):w,h>0?dp(h):h,weight));
+ }
+ void gap(LinearLayout l,int n){add(l,new Space(this),n,n,0);}
+ void note(String s){Toast.makeText(this,s,Toast.LENGTH_SHORT).show();}
+ void state(String s){status=s;link.setText(host==null?s:"●  "+name(host));link.setBackground(box(host==null?mint:0xff22443f,24));link.setTextColor(host==null?bg:mint);}
+ String name(BluetoothDevice d){try{String n=d.getName();return n==null?d.getAddress():n;}catch(SecurityException e){return "蓝牙设备";}}
+ public void onCreate(Bundle b){
+  super.onCreate(b);
+  scale=getResources().getDisplayMetrics().density;
+  prefs=getPreferences(0);speed=prefs.getInt("speed",100);
+  bt=getSystemService(BluetoothManager.class).getAdapter();
+  mode=prefs.getInt("mode",BT);
+  receive=prefs.getBoolean("receive",getResources().getConfiguration().smallestScreenWidthDp>=600);
+  render();
+  IntentFilter f=new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
+  f.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
+  if(Build.VERSION.SDK_INT>=33)registerReceiver(events,f,Context.RECEIVER_EXPORTED);else registerReceiver(events,f);
+ }
+ boolean receive;
+ TextView receiverStatus,action;
+ final Runnable refresh=new Runnable(){
+  public void run(){
+   if(!receive||!visible)return;
+   if(mode!=BT)return;
+   receiverStatus.setText(Link.info);
+   action.setText(Link.active?"停止低延迟连接":"选择触控设备");
+   timer.postDelayed(this,600);
+  }
+ };
+ void switchRole(boolean next){
+  if(receive==next)return;
+  if(settings!=null)settings.dismiss();
+  awaitingService=false;
+  if(mode!=BT)endTransport("");
+  if(receive)stopService(new Intent(this,Link.class));
+  else{
+   release();menuRequested=pairing=false;resumeTarget=null;
+   if(host!=null&&hid!=null)hid.disconnect(host);
+   clear();
+  }
+  receive=next;prefs.edit().putBoolean("receive",next).apply();
+  render();if(!receive){init();if(settings!=null){settings.show();applyWake();}}
+ }
+ public void onConfigurationChanged(android.content.res.Configuration config){
+  super.onConfigurationChanged(config);
+  if(!receive)release();
+  render();
+ }
+ void receiverMenu(){
+  if(Link.active){stopService(new Intent(this,Link.class));return;}
+  if(bt==null){note("此设备没有蓝牙");return;}
+  if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(BLUETOOTH_CONNECT)!=0){
+   requestPermissions(new String[]{BLUETOOTH_CONNECT},4);return;
+  }
+  if(!bt.isEnabled()){startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),5);return;}
+  ArrayList<BluetoothDevice> devices=new ArrayList<>(bt.getBondedDevices());
+  String last=prefs.getString("source","");
+  devices.sort(Comparator.comparing(d->!last.equals(d.getAddress())));
+  ArrayList<String> names=new ArrayList<>();
+  for(BluetoothDevice d:devices)names.add(name(d));
+  names.add("打开系统蓝牙设置");
+  new AlertDialog.Builder(this).setTitle("选择运行 Glide 的触控设备").setItems(names.toArray(new String[0]),(dialog,i)->{
+   if(i==devices.size()){startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));return;}
+   String address=devices.get(i).getAddress();prefs.edit().putString("source",address).apply();
+   startForegroundService(new Intent(this,Link.class).putExtra("address",address));
+  }).setNegativeButton("取消",null).show();
+ }
+ Dialog settings;
+ void immersive(){
+  Window w=getWindow();
+  if(Build.VERSION.SDK_INT>=30){
+   WindowInsetsController c=w.getInsetsController();
+   if(c==null)return;
+   if(receive)c.show(WindowInsets.Type.systemBars());
+   else{
+    c.setSystemBarsBehavior(WindowInsetsController.BEHAVIOR_SHOW_TRANSIENT_BARS_BY_SWIPE);
+    c.hide(WindowInsets.Type.systemBars());
+   }
+  }else w.getDecorView().setSystemUiVisibility(receive?0:5894);
+ }
+ void render(){
+  boolean reopen=settings!=null&&settings.isShowing();
+  if(settings!=null){settings.dismiss();settings=null;}
+  WindowManager.LayoutParams params=getWindow().getAttributes();
+  params.layoutInDisplayCutoutMode=receive?0:(Build.VERSION.SDK_INT>=30?3:1);
+  getWindow().setAttributes(params);
+  timer.removeCallbacks(refresh);
+  scale=getResources().getDisplayMetrics().density;
+  android.content.res.Configuration cfg=getResources().getConfiguration();
+
+  applyWake();
+  getWindow().setStatusBarColor(bg);getWindow().setNavigationBarColor(bg);
+  LinearLayout root=row(true);root.setBackgroundColor(bg);
+  root.setPadding(dp(16),dp(12),dp(16),dp(12));
+  if(receive&&Build.VERSION.SDK_INT>=35)root.setOnApplyWindowInsetsListener((v,i)->{
+   android.graphics.Insets a=i.getInsets(WindowInsets.Type.systemBars()|WindowInsets.Type.displayCutout());
+   v.setPadding(dp(16)+a.left,dp(12)+a.top,dp(16)+a.right,dp(12)+a.bottom);return i;});
+  LinearLayout top=row(false);
+  ImageView logo=new ImageView(this);logo.setImageDrawable(getApplicationInfo().loadIcon(getPackageManager()));
+  add(top,logo,38,38,0);gap(top,9);
+  TextView title=label("Glide",25,white);title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+  add(top,title,0,-1,1);
+  if(receive){
+   TextView more=label("⚙︎",24,mint);more.setContentDescription("接收端设置");
+   more.setOnClickListener(v->receiverSettings());add(top,more,44,-1,0);
+  }
+  LinearLayout modes=row(false);modes.setBackground(box(panel,24));modes.setPadding(dp(4),dp(4),dp(4),dp(4));
+  for(int k=0;k<2;k++){
+   boolean selected=receive==(k==1);final boolean next=k==1;
+   TextView tab=label(next?"接收端":"触控板",14,selected?bg:muted);
+   if(selected)tab.setBackground(box(mint,20));
+   tab.setSelected(selected);tab.setOnClickListener(v->switchRole(next));add(modes,tab,0,-1,1);
+  }
+  add(top,modes,cfg.screenWidthDp<340?150:168,46,0);
+  add(root,top,-1,50,0);addTransports(root);
+  if(receive){
+   ScrollView scroll=new ScrollView(this);scroll.setFillViewport(true);
+   LinearLayout center=row(true);center.setGravity(Gravity.CENTER);
+   scroll.addView(center,-1,-2);
+   LinearLayout card=row(true);card.setBackground(box(panel,28));
+   card.setPadding(dp(22),dp(24),dp(22),dp(24));
+   add(card,label(mode==WIFI?"Wi-Fi Direct 接收":mode==USB?"USB 鼠标":"蓝牙鼠标",20,white),-1,38,0);
+   receiverStatus=label(Link.info,15,mint);receiverStatus.setSingleLine(false);
+   add(card,receiverStatus,-1,-2,0);gap(card,16);
+   String usbHelp="用可传数据的线连接两台安卓设备。开启触控板端的 OTG，接收端保持解锁，必要时选择文件传输。\n\n在触控板端选择本机并授权。USB 由系统接收，无需在本页开启服务。";
+   TextView how=label(mode==USB?usbHelp:mode==WIFI?
+    "先点「开始接收」，再在触控板端搜索本机。配对码一致后允许连接。右键对应返回。":
+    "在另一台设备选择「触控板」并连接本机。然后在这里选择那台设备，可在后台维持低延迟连接。",14,muted);
+   how.setSingleLine(false);how.setGravity(Gravity.START);how.setLineSpacing(dp(3),1);
+   if(mode==WIFI){
+    hand=label("",15,mint);hand.setOnClickListener(v->gesturesSettings());add(card,hand,-1,48,0);gap(card,12);
+   }
+   LinearLayout tools=row(false);
+   action=label(Link.active?"停止低延迟连接":"选择触控设备",15,bg);action.setBackground(box(mint,21));
+   action.setOnClickListener(v->startTransport());
+   if(mode!=USB){add(tools,action,0,-1,1.65f);gap(tools,9);}
+   TextView runCheck=label("功能测试",15,mint);
+   runCheck.setBackground(box(0xff22443f,21));
+   runCheck.setOnClickListener(v->{if(check==null){check=new CheckPage(this);check.open();}});
+   add(tools,runCheck,0,-1,1);add(card,tools,-1,48,0);gap(card,16);
+   add(card,how,-1,-2,0);
+   if(mode==WIFI){
+    demo=new CursorService.Pointer(this);demo.setBackground(box(bg,20));demo.setVisibility(View.GONE);
+    gap(card,6);add(card,demo,-1,122,0);
+   }
+   updateTransport();
+   gap(center,12);add(center,card,cfg.screenWidthDp>=560?480:-1,-2,0);gap(center,12);
+   add(root,scroll,-1,0,1);setContentView(root);immersive();timer.post(refresh);if(reopen)receiverSettings();return;
+  }
+  FrameLayout screen=new FrameLayout(this);
+  LinearLayout surface=row(true),connection=row(false),controls=root;
+  screen.addView(surface,-1,-1);surface.setBackgroundColor(bg);
+  pad=new Pad();add(surface,pad,-1,0,1);
+  link=label("",14,bg);link.setMaxWidth(dp(165));link.setPadding(dp(16),0,dp(16),0);
+  link.setEllipsize(android.text.TextUtils.TruncateAt.END);link.setOnClickListener(v->startTransport());
+  link.setMaxWidth(dp(240));add(connection,link,0,42,1);state(status);
+  TextView test=label("测试指针",13,mint);test.setOnClickListener(v->testPointer());
+  add(connection,test,76,-1,0);gap(controls,6);add(controls,connection,-1,44,0);
+  LinearLayout diagnostics=row(false);
+  diag=label("",12,muted);diag.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
+  add(diagnostics,diag,0,-1,1);
+  diag.setSingleLine(false);diag.setMaxLines(3);diag.setMinHeight(dp(32));add(controls,diagnostics,-1,-2,0);stats();
+
+  LinearLayout keys=row(false);
+  for(int i=1;i<=2;i++){
+   final int bit=i;
+   TextView key=label(i==1?"左键":"右键",16,white);
+   key.setBackground(box(panel,0));key.setOnTouchListener((v,e)->{
+    int a=e.getActionMasked();
+    if(a==0){held|=bit;v.setBackground(box(0xff295448,0));buzz();send(0,0,0);}
+    if(a==1||a==3){held&=~bit;v.setBackground(box(panel,0));send(0,0,0);}
+    return true;});
+   add(keys,key,0,-1,1);if(i==1)gap(keys,2);
+  }
+  keyStrip=keys;
+  keys.setPadding(0,dp(2),0,0);
+  keys.setVisibility(prefs.getBoolean("showButtons",false)?View.VISIBLE:View.GONE);
+  add(surface,keys,-1,Math.max(54,Math.min(100,cfg.screenHeightDp/7)),0);
+  LinearLayout bar=row(false);
+  TextView speedText=label("灵敏度",13,muted);add(bar,speedText,56,-1,0);
+  SeekBar slider=new SeekBar(this);slider.setMax(170);slider.setProgress(speed-30);
+  android.content.res.ColorStateList tint=android.content.res.ColorStateList.valueOf(mint);
+  slider.setThumbTintList(tint);slider.setProgressTintList(tint);
+  add(bar,slider,0,-1,1);
+  TextView value=label(speed+"%",13,white);add(bar,value,48,-1,0);
+  slider.setOnSeekBarChangeListener(new SeekBar.OnSeekBarChangeListener(){
+   public void onProgressChanged(SeekBar s,int p,boolean user){speed=p+30;value.setText(speed+"%");}
+   public void onStartTrackingTouch(SeekBar s){}
+   public void onStopTrackingTouch(SeekBar s){prefs.edit().putInt("speed",speed).apply();}
+  });
+  TextView help=label("帮助",14,mint);help.setOnClickListener(v->help());add(bar,help,50,-1,0);
+  add(root,bar,-1,48,0);
+  boolean split=cfg.screenWidthDp>=650&&cfg.screenHeightDp<540;
+  LinearLayout shell=row(!split);
+  LinearLayout options=split?row(true):root;
+  if(split){
+   add(shell,root,0,-2,1);add(shell,options,0,-2,1);
+   options.setPadding(dp(14),dp(12),dp(14),dp(12));
+   shell.setBackgroundColor(bg);
+  }else add(shell,root,-1,-2,0);
+  addOptions(options);
+  TextView done=label("返回触控板",15,mint);
+  done.setBackground(box(panel,22));done.setOnClickListener(v->settings.dismiss());gap(options,8);add(options,done,-1,46,0);
+  ScrollView sheet=new ScrollView(this);sheet.addView(shell,-1,-2);
+  settings=new Dialog(this);settings.requestWindowFeature(Window.FEATURE_NO_TITLE);
+  settings.setContentView(sheet);settings.setCanceledOnTouchOutside(true);
+  Window win=settings.getWindow();win.setBackgroundDrawable(box(bg,26));
+  win.setLayout(Math.min(dp(split?760:400),dp(cfg.screenWidthDp-24)),WRAP_CONTENT);
+  TextView gear=label("⚙︎",23,0xffbcd0d6);
+  gear.setContentDescription("设置");gear.setBackground(box(0xaa273842,24));
+  FrameLayout.LayoutParams pos=new FrameLayout.LayoutParams(dp(46),dp(46),Gravity.TOP|Gravity.END);
+  pos.setMargins(dp(10),dp(12),dp(12),0);
+  screen.addView(gear,pos);
+  gear.setOnClickListener(v->{release();sheet.scrollTo(0,0);settings.show();applyWake();});
+  screen.setOnApplyWindowInsetsListener((v,i)->{
+   DisplayCutout cut=i.getDisplayCutout();
+   pos.topMargin=dp(12)+(cut==null?0:cut.getSafeInsetTop());
+   pos.rightMargin=dp(12)+(cut==null?0:cut.getSafeInsetRight());
+   gear.setLayoutParams(pos);return i;
+  });
+  setContentView(screen);immersive();
+  if(reopen||!prefs.getBoolean("setup3",false)){
+   settings.show();applyWake();prefs.edit().putBoolean("setup3",true).apply();
+  }
+ }
+ void help(){
+  if(mode!=BT){
+   new AlertDialog.Builder(this).setTitle(modesList[mode]).setMessage(mode==USB?
+    "仅支持 AOA 2.0 HID 兼容的安卓接收设备。线缆直连时触控板端必须是 USB 主机。若找不到设备，尝试开启 OTG、更换数据线或使用 OTG 转接头。\n\n无需电脑、网络或 USB 调试。":
+    "两端选 Wi-Fi Direct。接收端先开启手势服务并点「开始接收」。在这里点「搜索接收端」，在对方屏幕上确认连接并核对配对码。\n\n右键对应系统返回。锁屏会断开连接。")
+    .setPositiveButton("知道了",null).show();return;
+  }
+  new AlertDialog.Builder(this).setTitle("使用轻触 Glide").setMessage(
+   "点右上角齿轮，在设置里点「连接设备」→ 添加新设备。在电脑或平板的蓝牙设置里搜索本手机，核对配对码后确认。已配对的设备可在列表中选择。\n\n单指滑动移动指针，轻点左击，双指轻点右击。双指上下滑动滚动页面。长按后移动可拖拽，也可以按住左键再滑动。\n\n使用时请保持本页在前台，屏幕会常亮。需要手机支持蓝牙 HID 设备模式，对方支持蓝牙鼠标。").setPositiveButton("知道了",null).show();
+ }
+ boolean allowed(){return Build.VERSION.SDK_INT<31||(checkSelfPermission(BLUETOOTH_CONNECT)==0&&checkSelfPermission(BLUETOOTH_ADVERTISE)==0);}
+ boolean menuRequested;
+ void connectMenu(){
+  if(bt==null){note("本机没有蓝牙适配器");return;}
+  if(!allowed()){requestPermissions(new String[]{BLUETOOTH_CONNECT,BLUETOOTH_ADVERTISE},1);return;}
+  if(!bt.isEnabled()){try{startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),2);}catch(Exception e){note("请在系统设置中开启蓝牙");}return;}
+  if(!ready){menuRequested=true;init();return;}
+  if(host!=null){
+   new AlertDialog.Builder(this).setTitle(name(host)).setMessage("已作为蓝牙鼠标连接").setPositiveButton("断开连接",(d,i)->{release();if(host!=null&&hid!=null)hid.disconnect(host);}).setNegativeButton("返回",null).show();return;
+  }
+  ArrayList<BluetoothDevice> devices=new ArrayList<>(bt.getBondedDevices());
+  ArrayList<String> names=new ArrayList<>();names.add("＋  添加新设备");
+  for(BluetoothDevice device:devices)names.add(name(device));
+  new AlertDialog.Builder(this).setTitle("连接到设备").setItems(names.toArray(new String[0]),(d,i)->{
+   if(i==0){
+    pairing=true;timer.postDelayed(()->pairing=false,130000);note("请在另一台设备的蓝牙设置中搜索 "+bt.getName());
+    try{startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,120),3);}
+    catch(Exception e){note("请打开系统蓝牙页面进行配对");}
+   }else connect(devices.get(i-1));
+  }).setNegativeButton("取消",null).show();
+ }
+ public void onRequestPermissionsResult(int code,String[] p,int[] r){
+  super.onRequestPermissionsResult(code,p,r);
+  if(code==8){if(mode==WIFI&&checkSelfPermission(Build.VERSION.SDK_INT>=33?NEARBY_WIFI_DEVICES:ACCESS_FINE_LOCATION)==0)beginTransport(previewAfterPermission);else note("请允许 Wi-Fi 直连所需权限");return;}
+  if(mode!=BT)return;
+  if(code==4){if(receive&&r.length>0&&r[0]==0)receiverMenu();else note("请允许访问附近设备");return;}
+  if(allowed())connectMenu();else note("请在应用设置里允许访问附近设备");
+ }
+ protected void onActivityResult(int code,int result,Intent data){
+  super.onActivityResult(code,result,data);
+  if(mode!=BT)return;
+  if(receive){if(code==5&&result==RESULT_OK)receiverMenu();return;}
+  if(code==2&&result==RESULT_OK)connectMenu();
+  if(code==3&&result>0&&host==null)state("等待配对…");
+ }
+ final BroadcastReceiver events=new BroadcastReceiver(){
+  public void onReceive(Context c,Intent i){
+   if(mode!=BT||receive||!allowed())return;
+   if(BluetoothAdapter.ACTION_STATE_CHANGED.equals(i.getAction())){
+    if(bt.isEnabled())init();else clear();
+   }else if(i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE,0)==BluetoothDevice.BOND_BONDED&&host==null&&pairing){
+    BluetoothDevice d=i.getParcelableExtra(BluetoothDevice.EXTRA_DEVICE);
+    if(d!=null&&bt.getBondedDevices().contains(d))timer.postDelayed(()->{if(host==null&&ready&&pairing)connect(d);},1000);
+   }
+  }
+ };
+ boolean pairing;
+ int retries;
+ BluetoothDevice resumeTarget;
+ final Runnable restore=()->{if(visible&&hasWindowFocus()&&!isDestroyed())init();};
+ public void onWindowFocusChanged(boolean focused){
+  super.onWindowFocusChanged(focused);
+  if(focused&&awaitingService){
+   awaitingService=false;
+   timer.postDelayed(()->{
+    if(!visible||isDestroyed()||!receive||mode!=WIFI||active())return;
+    if(canControl())new AlertDialog.Builder(this).setTitle("已开启 Wi-Fi 触控").setMessage("现在可以开始接收连接。请在触控板端搜索本机，并核对配对码。")
+      .setPositiveButton("开始接收",(dlg,k)->startTransport()).setNegativeButton("稍后",null).show();
+    else transportState("尚未开启手势服务，仅可预览");
+   },650);
+  }
+  if(focused){
+   if(mode!=BT)updateTransport();
+   if(receive&&mode==WIFI)timer.postDelayed(()->{if(receive&&mode==WIFI&&visible&&!isDestroyed())updateTransport();},850);
+   immersive();timer.removeCallbacks(restore);timer.postDelayed(restore,200);
+  }
+ }
+ volatile BluetoothServerSocket listener;
+ volatile BluetoothSocket peer;
+ volatile BluetoothDevice acceptedHost;
+ static final UUID LINK=UUID.fromString("0cc78660-48a3-4901-aa7e-25d7b243b308");
+ void syncLink(){
+  acceptedHost=visible&&ready?host:null;
+  if(acceptedHost==null){
+   BluetoothServerSocket server=listener;listener=null;
+   BluetoothSocket socket=peer;peer=null;
+   try{if(server!=null)server.close();}catch(Exception ignored){}
+   try{if(socket!=null)socket.close();}catch(Exception ignored){}
+   return;
+  }
+  if(listener!=null)return;
+  try{
+   final BluetoothServerSocket server=bt.listenUsingRfcommWithServiceRecord("Glide Link",LINK);
+   listener=server;
+   new Thread(()->{
+    while(server==listener){
+     try(BluetoothSocket s=server.accept()){
+      if(!s.getRemoteDevice().equals(acceptedHost)||server!=listener)continue;
+      peer=s;
+      java.io.InputStream in=s.getInputStream();
+      java.io.OutputStream out=s.getOutputStream();
+      while(server==listener&&in.read()==71)out.write(76);
+     }catch(java.io.IOException ex){if(server!=listener)break;}
+     finally{if(server==listener)peer=null;}
+    }
+   },"Glide Link").start();
+  }catch(Exception ex){android.util.Log.w("GlideHID","Link unavailable");}
+ }
+ protected void onStart(){
+  super.onStart();visible=true;retries=0;
+  if(receive)timer.post(refresh);else syncLink();
+  if(check!=null&&check.isShowing()&&CursorService.running!=null)CursorService.running.testMode(true);
+ }
+ protected void onStop(){
+  visible=false;timer.removeCallbacks(refresh);
+  if(check!=null&&CursorService.running!=null)CursorService.running.testMode(false);
+  if(!receive){syncLink();release();if(mode==WIFI&&linked())endTransport("触控板已退至后台");}
+  super.onStop();
+ }
+ protected void onDestroy(){if(check!=null)check.dismiss();if(active())endTransport("");if(settings!=null)settings.dismiss();unregisterReceiver(events);timer.removeCallbacksAndMessages(null);if(!receive)clear();super.onDestroy();}
+ void clear(){
+  if(receive)return;
+  if(hid!=null){try{if(ready)hid.unregisterApp();bt.closeProfileProxy(HID_DEVICE,hid);}catch(Exception ignored){}}
+  hid=null;host=pending=null;ready=opening=registering=boot=false;state("连接设备");stats();
+ }
+ void failed(){
+  menuRequested=false;clear();state("重新连接");
+  if(visible)new AlertDialog.Builder(this).setTitle("蓝牙鼠标模式不可用").setMessage("请关闭其他模拟蓝牙键鼠的应用，再重启蓝牙重试。部分手机系统未开放 HID 设备模式。").setPositiveButton("知道了",null).show();
+ }
+ void init(){
+  if(mode!=BT||receive||bt==null||!allowed()||!bt.isEnabled()||opening||registering||ready)return;
+  state("准备中…");
+  if(hid!=null){register();return;}
+  opening=true;
+  if(!bt.getProfileProxy(this,new BluetoothProfile.ServiceListener(){
+   public void onServiceConnected(int profile,BluetoothProfile proxy){
+    if(isDestroyed()||!opening||mode!=BT||receive){bt.closeProfileProxy(profile,proxy);return;}
+    opening=false;hid=(BluetoothHidDevice)proxy;register();
+   }
+   public void onServiceDisconnected(int profile){if(mode==BT&&!receive){hid=null;clear();}}
+  },HID_DEVICE)){failed();return;}
+  timer.postDelayed(()->{if(opening||registering)failed();},7000);
+ }
+ void register(){
+  registering=true;
+  // Mouse report ID 2, three buttons, padding, signed relative X/Y and wheel.
+  String hex="05010902a10185020901a1000509190129031500250195037501810295017505810105010930093109381581257f750895038106c0c0";
+  byte[] desc=new byte[hex.length()/2];
+  for(int i=0;i<desc.length;i++)desc[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
+  BluetoothHidDeviceAppQosSettings out=new BluetoothHidDeviceAppQosSettings(
+    BluetoothHidDeviceAppQosSettings.SERVICE_BEST_EFFORT,800,9,0,8000,BluetoothHidDeviceAppQosSettings.MAX);
+  if(!hid.registerApp(new BluetoothHidDeviceAppSdpSettings("Glide","Bluetooth Mouse","Glide",BluetoothHidDevice.SUBCLASS1_MOUSE,desc),null,out,getMainExecutor(),callback))failed();
+ }
+ void connect(BluetoothDevice d){
+  if(receive||!ready||host!=null)return;
+  pending=d;state("连接中…");
+  if(!hid.connect(d)){connectionFailed(d);return;}
+  timer.postDelayed(()->connectionFailed(d),12000);
+ }
+ void connectionFailed(BluetoothDevice d){
+  if(!d.equals(pending)||host!=null)return;
+  pending=null;state("重新连接");note("连接失败，请检查对方是否支持蓝牙鼠标，或重新配对");
+ }
+ final BluetoothHidDevice.Callback callback=new BluetoothHidDevice.Callback(){
+  public void onAppStatusChanged(BluetoothDevice d,boolean ok){
+   if(hid==null)return;
+   android.util.Log.i("GlideHID","registered="+ok);
+   boolean requested=registering;
+   registering=false;ready=ok;
+   if(!ok){
+    if(host!=null)resumeTarget=host;
+    host=pending=null;boot=false;state("连接设备");stats();
+    if(visible&&hasWindowFocus()&&retries++<2)timer.postDelayed(restore,750);
+    else if(requested&&visible&&hasWindowFocus())failed();
+    return;
+   }
+   host=null;
+   for(BluetoothDevice device:hid.getConnectedDevices())host=device;
+   state("连接设备");stats();
+   BluetoothDevice previous=resumeTarget;resumeTarget=null;
+   if(menuRequested){menuRequested=false;connectMenu();}
+   else if(host==null&&previous!=null&&bt.getBondedDevices().contains(previous))connect(previous);
+  }
+  public void onConnectionStateChanged(BluetoothDevice d,int s){
+   if(hid==null)return;
+   android.util.Log.i("GlideHID","connection="+s);
+   if(s==STATE_CONNECTED){sent=failedReports=gestures=0;host=d;pending=null;pairing=false;state("");send(0,0,0);stats();prefs.edit().putString("lastDevice",d.getAddress()).apply();}
+   if(s==STATE_DISCONNECTED){
+    if(d.equals(host)){host=null;boot=false;state("连接设备");stats();}
+    connectionFailed(d);
+   }
+  }
+  public void onSetProtocol(BluetoothDevice d,byte p){boot=p==BluetoothHidDevice.PROTOCOL_BOOT_MODE;stats();}
+  public void onGetReport(BluetoothDevice d,byte type,byte id,int size){
+   if(hid!=null&&type==BluetoothHidDevice.REPORT_TYPE_INPUT)hid.replyReport(d,type,id,new byte[boot?3:4]);
+  }
+ };
+ LinearLayout keyStrip;
+ long lastTick;
+ void wake(Window w){
+  if(w==null)return;
+  if(prefs.getBoolean("awake",true))w.addFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+  else w.clearFlags(WindowManager.LayoutParams.FLAG_KEEP_SCREEN_ON);
+ }
+ void applyWake(){
+  wake(getWindow());
+  if(settings!=null)wake(settings.getWindow());
+  if(check!=null)wake(check.getWindow());
+ }
+ Switch toggle(LinearLayout layout,String caption,String key,boolean def){
+  Switch sw=new Switch(this);sw.setText(caption);sw.setTextSize(14);sw.setTextColor(white);
+  sw.setPadding(dp(6),0,dp(6),0);
+  sw.setChecked(prefs.getBoolean(key,def));
+  int[][] states={{android.R.attr.state_checked},{}};
+  sw.setThumbTintList(new android.content.res.ColorStateList(states,new int[]{mint,muted}));
+  sw.setTrackTintList(new android.content.res.ColorStateList(states,new int[]{0xff377863,0xff3b4953}));
+  sw.setOnCheckedChangeListener((b,on)->{
+   prefs.edit().putBoolean(key,on).apply();
+   if(key.equals("awake"))applyWake();
+   if(key.equals("showButtons")&&keyStrip!=null){
+    if(!receive)release();
+    keyStrip.setVisibility(on?View.VISIBLE:View.GONE);
+   }
+   if(key.equals("wheelHaptic")&&on)feedback(true);
+  });
+  add(layout,sw,-1,44,0);return sw;
+ }
+ void addOptions(LinearLayout layout){
+  toggle(layout,"前台屏幕常亮","awake",true);
+  if(receive)return;
+  toggle(layout,"显示左右键","showButtons",false);
+  Switch wheel=toggle(layout,"双指滚动震动","wheelHaptic",false);
+  TextView label=label("震动强度",13,muted);label.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
+  label.setPadding(dp(6),0,0,0);add(layout,label,-1,28,0);
+  String[] levels={"关闭","轻","中","强"};
+  LinearLayout levelsRow=row(false);levelsRow.setBackground(box(panel,18));levelsRow.setPadding(dp(3),dp(3),dp(3),dp(3));
+  Runnable paint=()->{
+   int level=prefs.getInt("strength",2);
+   for(int i=0;i<levelsRow.getChildCount();i++){
+    TextView t=(TextView)levelsRow.getChildAt(i);
+    t.setSelected(level==i);t.setTextColor(i==level?mint:muted);
+    t.setBackground(i==level?box(0xff22443f,16):null);
+   }
+   wheel.setEnabled(level!=0);wheel.setAlpha(level==0?.5f:1);
+  };
+  for(int i=0;i<4;i++){
+   final int k=i;TextView option=label(levels[i],14,mint);
+   option.setOnClickListener(v->{prefs.edit().putInt("strength",k).apply();paint.run();feedback(false);});
+   add(levelsRow,option,0,-1,1);
+  }
+  paint.run();add(layout,levelsRow,-1,43,0);
+ }
+ void receiverSettings(){
+  LinearLayout boxView=row(true);boxView.setPadding(dp(14),dp(4),dp(14),dp(4));addOptions(boxView);
+  settings=new AlertDialog.Builder(this).setTitle("接收端设置").setView(boxView).setPositiveButton("完成",null).create();
+  settings.show();applyWake();
+ }
+ void feedback(boolean tick){
+  int level=prefs.getInt("strength",2);
+  if(level==0)return;
+  Vibrator v=getSystemService(Vibrator.class);
+  if(v==null||!v.hasVibrator())return;
+  int duration=level==1?10:level==2?18:32;
+  int amplitude=level==1?60:level==2?144:240;
+  if(tick){duration=duration*2/3;amplitude=amplitude*3/4;}
+  try{
+   VibrationEffect effect;
+   if(Build.VERSION.SDK_INT>=29){
+    int kind=level==1?VibrationEffect.EFFECT_TICK:level==2?VibrationEffect.EFFECT_CLICK:VibrationEffect.EFFECT_HEAVY_CLICK;
+    effect=VibrationEffect.createPredefined(kind);
+   }else effect=VibrationEffect.createOneShot(duration,v.hasAmplitudeControl()?amplitude:VibrationEffect.DEFAULT_AMPLITUDE);
+   v.vibrate(effect,
+    new android.media.AudioAttributes.Builder().setUsage(android.media.AudioAttributes.USAGE_ASSISTANCE_SONIFICATION).build());
+  }catch(RuntimeException e){if(!tick&&pad!=null)pad.performHapticFeedback(HapticFeedbackConstants.KEYBOARD_TAP);}
+ }
+ void buzz(){feedback(false);}
+ void scrollTick(){
+  long now=SystemClock.uptimeMillis();
+  if(prefs.getBoolean("wheelHaptic",false)&&now-lastTick>=65){lastTick=now;feedback(true);}
+ }
+ void release(){pad.cancel();held=drag=pulse=0;send(0,0,0);}
+ void send(int x,int y,int wheel){
+  byte buttons=(byte)(held|drag|pulse);
+  if(mode!=BT){
+   if(!receive&&linked()){
+    Frames frames=mode==WIFI?direct.frames:cable.frames;
+    if(!frames.offer(buttons,x,y,wheel))endTransport("传输积压，已断开，请重新连接");
+   }
+   return;
+  }
+  if(host==null||hid==null||!ready)return;
+  try{
+   do{
+    int a=Math.max(-127,Math.min(127,x)),b=Math.max(-127,Math.min(127,y));
+    byte[] data={buttons,(byte)a,(byte)b,(byte)Math.max(-127,Math.min(127,wheel))};
+    if(!hid.sendReport(host,2,boot?Arrays.copyOf(data,3):data)){failedReports++;stats();break;}
+    if((x!=0||y!=0||wheel!=0||buttons!=0)&&++sent%30==0)stats();
+    x-=a;y-=b;wheel=0;
+   }while(x!=0||y!=0);
+  }catch(SecurityException e){host=null;state("连接设备");}
+ }
+ final Runnable up=()->{pulse=0;send(0,0,0);};
+ void click(int bit){
+  timer.removeCallbacks(up);
+  if(pulse!=0)up.run();
+  pulse=bit;send(0,0,0);buzz();timer.postDelayed(up,38);
+ }
+ class Pad extends View{
+  Paint p=new Paint(3);
+  float x,y,sx,sy,rx,ry,scroll,secondX,secondY;
+  int count,max;
+  boolean moved;
+  long start;
+  final Runnable hold=()->{if(count==1&&max==1&&!moved){drag=1;buzz();send(0,0,0);invalidate();}};
+  Pad(){super(Main.this);setContentDescription("触控区域");setBackground(box(0xff172129,0));setClipToOutline(true);}
+  void cancel(){timer.removeCallbacks(hold);count=0;invalidate();}
+  void halo(Canvas c,float a,float b){
+   p.setColor(0x3083f5cf);c.drawCircle(a,b,dp(42),p);p.setColor(mint);c.drawCircle(a,b,dp(6),p);
+  }
+  protected void onDraw(Canvas c){
+   int w=getWidth(),h=getHeight();
+   p.setColor(0xff33434b);
+   for(int a=w/2%dp(21);a<w;a+=dp(21))for(int b=h/2%dp(21);b<h;b+=dp(21))c.drawCircle(a,b,scale*.85f,p);
+   p.setTextAlign(Paint.Align.CENTER);
+   if(count>0){halo(c,x,y);if(count==2)halo(c,secondX,secondY);}
+  }
+  public boolean onTouchEvent(MotionEvent e){
+   int a=e.getActionMasked(),n=e.getPointerCount();
+   float u=e.getX(),v=e.getY();
+   if(a==0){
+    sx=x=u;sy=y=v;rx=ry=scroll=0;start=e.getEventTime();count=max=1;moved=false;
+    timer.postDelayed(hold,430);
+   }else if(a==5){
+    timer.removeCallbacks(hold);max=Math.max(max,n);count=n;
+    if(drag!=0){drag=0;send(0,0,0);moved=true;}
+    x=u;y=v;secondX=e.getX(1);secondY=e.getY(1);
+   }else if(a==2&&count>0){
+    if(n==1&&max==1){
+     if(Math.hypot(u-sx,v-sy)>dp(2)){moved=true;timer.removeCallbacks(hold);}
+     if(moved||drag!=0){
+      float gain=speed*.022f/scale;
+      rx+=(u-x)*gain;ry+=(v-y)*gain;
+      int dx=(int)rx,dy=(int)ry;rx-=dx;ry-=dy;
+      if(dx!=0||dy!=0)send(dx,dy,0);
+      x=u;y=v;
+     }
+    }else if(n==2&&max==2){
+     float nx=e.getX(1),ny=e.getY(1);
+     scroll+=(v-y+ny-secondY)*.5f/dp(17);
+     if(Math.abs(scroll)>.28||Math.hypot(u-sx,v-sy)>dp(6))moved=true;
+     int steps=(int)scroll;
+     if(steps!=0){send(0,0,steps);scrollTick();scroll-=steps;}
+     x=u;y=v;secondX=nx;secondY=ny;
+    }
+   }else if(a==6){count=n-1;x=e.getX(1-e.getActionIndex()%2);y=e.getY(1-e.getActionIndex()%2);}
+   else if(a==1||a==3){
+    gestures++;cancel();stats();
+    if(drag!=0){drag=0;send(0,0,0);}
+    else if(a==1&&!moved&&max<=2&&e.getEventTime()-start<360)click(max);
+   }
+   invalidate();return true;
+  }
+ }
+ public static class Link extends Service{
+  static volatile String info="等待连接";
+  static volatile boolean active;
+  volatile BluetoothSocket current;
+  public IBinder onBind(Intent i){return null;}
+  void close(){BluetoothSocket old=current;current=null;if(old!=null)try{old.close();}catch(Exception ignored){}}
+  public void onDestroy(){active=false;close();info="连接已停止，选择触控设备可重试";super.onDestroy();}
+  public int onStartCommand(Intent i,int flags,int id){
+   NotificationManager nm=getSystemService(NotificationManager.class);
+   nm.createNotificationChannel(new NotificationChannel("link","蓝牙连接",2));
+   startForeground(1,new Notification.Builder(this,"link").setSmallIcon(getApplicationInfo().icon).setContentTitle("Glide · 接收模式").setContentText("点此管理连接").setContentIntent(PendingIntent.getActivity(this,1,new Intent(this,Main.class),PendingIntent.FLAG_IMMUTABLE)).build());
+   close();active=true;info="正在连接…";
+   try{
+    BluetoothDevice d=BluetoothAdapter.getDefaultAdapter().getRemoteDevice(i.getStringExtra("address"));
+    BluetoothSocket socket=d.createRfcommSocketToServiceRecord(LINK);
+    current=socket;
+    new Thread(()->{
+     try{
+      socket.connect();
+      InputStream in=socket.getInputStream();OutputStream out=socket.getOutputStream();
+      long last=0;
+      while(socket==current){
+       long t=SystemClock.elapsedRealtime();out.write(71);if(in.read()!=76)break;
+       long ms=SystemClock.elapsedRealtime()-t;
+       if(t-last>1000){last=t;info="已连接 · "+d.getName()+"   蓝牙往返 "+ms+" ms\n可返回桌面，使用结束后请停止连接。";android.util.Log.i("GlideLink","rtt="+ms);}
+       Thread.sleep(30);
+      }
+     }catch(Exception e){android.util.Log.i("GlideLink","disconnected "+e.getClass().getSimpleName());}
+     finally{if(socket==current)stopSelf(id);}
+    }).start();
+   }catch(Exception e){stopSelf(id);}
+   return START_NOT_STICKY;
+  }
+ }
+}

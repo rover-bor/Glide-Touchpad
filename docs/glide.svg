@@ -1,0 +1,41 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1200" height="356" viewBox="0 0 1200 356" role="img" aria-labelledby="title desc">
+  <title id="title">Glide 轻触</title>
+  <desc id="desc">手指在手机触控板上划过，一道薄荷绿轨迹延伸至平板上的鼠标指针。</desc>
+  <defs>
+    <linearGradient id="bg" x2="1" y2=".35"><stop stop-color="#0c121a"/><stop offset="1" stop-color="#15292d"/></linearGradient>
+    <radialGradient id="light"><stop stop-color="#4deac3" stop-opacity=".17"/><stop offset="1" stop-color="#4deac3" stop-opacity="0"/></radialGradient>
+    <pattern id="dots" width="17" height="17" patternUnits="userSpaceOnUse"><circle cx="2" cy="2" r="1.25" fill="#85b5b8" opacity=".46"/></pattern>
+    <linearGradient id="trail"><stop stop-color="#81ffd3" stop-opacity=".15"/><stop offset="1" stop-color="#81ffd3"/></linearGradient>
+  </defs>
+  <rect width="1200" height="356" rx="28" fill="url(#bg)"/>
+  <ellipse cx="887" cy="170" rx="350" ry="295" fill="url(#light)"/>
+  <g font-family="system-ui, -apple-system, Segoe UI, sans-serif">
+    <g transform="translate(68 65)">
+      <rect width="48" height="48" rx="14" fill="#203e40"/>
+      <path d="M11 10 39 22 27 26 23 38Z" fill="#83f5cf"/>
+      <circle cx="33" cy="33" r="3" fill="white"/>
+    </g>
+    <text x="134" y="97" fill="#9cead8" font-size="18" font-weight="600" letter-spacing="4">ANDROID   /   TOUCHPAD</text>
+    <text x="62" y="212" fill="#f0faf8" font-size="110" font-weight="700" letter-spacing="-5">Glide</text>
+    <text x="354" y="208" font-size="46" font-weight="500" fill="#83f5cf" letter-spacing="4">轻触</text>
+    <text x="70" y="281" fill="#bdcecf" font-size="23" font-weight="500">Bluetooth</text>
+    <circle cx="208" cy="274" r="3" fill="#83f5cf"/>
+    <text x="234" y="281" fill="#bdcecf" font-size="23" font-weight="500">Wi-Fi Direct</text>
+    <circle cx="393" cy="274" r="3" fill="#83f5cf"/>
+    <text x="420" y="281" fill="#bdcecf" font-size="23" font-weight="500">USB</text>
+  </g>
+  <rect x="763" y="44" width="372" height="250" rx="24" fill="#0c161e" stroke="#567577" stroke-width="2"/>
+  <rect x="776" y="57" width="346" height="224" rx="15" fill="#183137"/>
+  <path d="M789 210Q876 110 967 203T1122 157V266Q1122 281 1107 281H790Z" fill="#254749" opacity=".65"/>
+  <rect x="895" y="271" width="108" height="3" rx="1.5" fill="#627e80"/>
+  <g transform="rotate(-9 721 237)">
+    <rect x="571" y="165" width="313" height="146" rx="27" fill="#09131c" stroke="#628788" stroke-width="2"/>
+    <rect x="580" y="174" width="295" height="128" rx="19" fill="#172831"/>
+    <rect x="584" y="177" width="286" height="120" rx="16" fill="url(#dots)"/>
+    <circle cx="596" cy="238" r="5" fill="#071019"/>
+    <path d="M650 260 Q685 219 730 231" fill="none" stroke="url(#trail)" stroke-width="4" stroke-linecap="round"/>
+  </g>
+  <path d="M730 231C818 247 869 81 980 142" stroke="#80f8d3" stroke-dasharray="4 10" stroke-width="3" stroke-linecap="round" fill="none"/>
+  <g fill="#83f5cf"><circle cx="730" cy="231" r="36" opacity=".12"/><circle cx="730" cy="231" r="21" opacity=".22"/><circle cx="730" cy="231" r="10"/></g>
+  <path d="M980 142 1045 167 1015 177 1004 206Z" fill="#83f5cf" stroke="#0c161e" stroke-width="4" stroke-linejoin="round"/>
+</svg>

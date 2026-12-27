@@ -1,0 +1,14 @@
+/.build/
+/build/
+/local.properties
+*.apk
+*.idsig
+*.keystore
+*.jks
+*.p12
+*.pass
+.env*
+.idea/
+*.iml
+.DS_Store
+Thumbs.db
