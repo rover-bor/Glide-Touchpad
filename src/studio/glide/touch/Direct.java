@@ -131,7 +131,7 @@ final class Direct {
    if(closed||!a.visible){end("请在前台确认设备");return;}
    preview=CursorService.running==null;
    confirm=new AlertDialog.Builder(a).setTitle("配对码是否一致？").setMessage(code+"\n\n"+
-     (preview?"手势服务未开启。本次仅在 Glide 内预览指针，不执行操作。":"确认后，另一端可以在本机执行点击、拖拽、滚动和返回。点击浮动「停止」可结束。"))
+     (preview?"手势服务未开启。本次仅在 Glide 内预览指针，不执行操作。":"确认后，另一端可以在本机执行点击、拖拽、滚动和返回。要结束控制，请返回 Glide 点「停止 Wi-Fi Direct」或锁屏。"))
      .setPositiveButton(preview?"一致，预览":"一致，允许控制",(dlg,i)->{approved=true;confirmation.countDown();})
      .setNegativeButton("拒绝",(dlg,i)->end("已拒绝连接")).setCancelable(false).show();
   });

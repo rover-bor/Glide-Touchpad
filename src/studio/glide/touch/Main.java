@@ -109,7 +109,7 @@ public class Main extends Activity {
    .setTitle(on?"Wi-Fi 触控已就绪":"控制其他应用需要无障碍权限")
    .setMessage((on?"你已开启「Glide · Wi-Fi 触控」。":(preview?"本次连接只能在 Glide 内预览。开启前会结束本次预览。\n\n":"")+
       "在「已下载的应用 / Downloaded apps」选择「Glide · Wi-Fi 触控」，手动打开服务并返回。无需开启快捷方式。")+
-      "\n\n核对配对码并同意后，另一台设备可在本机点击、滚动、拖动和返回。Glide 不请求读取窗口内容。可随时点悬浮的「停止」。")
+      "\n\n核对配对码并同意后，另一台设备可在本机点击、滚动、拖动和返回。Glide 不请求读取窗口内容。要结束控制，请返回 Glide 点「停止 Wi-Fi Direct」或锁屏。")
    .setPositiveButton(on?"管理服务":"去开启",(d,i)->openGesturePage(!on&&(begin||preview)))
    .setNegativeButton("取消",null);
   if(begin&&!on)ui.setNeutralButton("仅预览",(d,i)->beginTransport(true));
@@ -630,6 +630,7 @@ public class Main extends Activity {
  void addOptions(LinearLayout layout){
   toggle(layout,"前台屏幕常亮","awake",true);
   if(receive)return;
+  toggle(layout,"多指触控时防截屏","protectMultitouch",true);
   toggle(layout,"显示左右键","showButtons",false);
   Switch wheel=toggle(layout,"双指滚动震动","wheelHaptic",false);
   TextView label=label("震动强度",13,muted);label.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
@@ -709,13 +710,28 @@ public class Main extends Activity {
  }
  class Pad extends View{
   Paint p=new Paint(3);
-  float x,y,sx,sy,rx,ry,scroll,secondX,secondY;
-  int count,max;
-  boolean moved;
+  final float[] touchX=new float[4],touchY=new float[4];
+  float x,y,sx,sy,rx,ry,scroll,centerY;
+  int firstId,count,max;
+  boolean moved,protectedTouch;
   long start;
   final Runnable hold=()->{if(count==1&&max==1&&!moved){drag=1;buzz();send(0,0,0);invalidate();}};
   Pad(){super(Main.this);setContentDescription("触控区域");setBackground(box(0xff172129,0));setClipToOutline(true);}
-  void cancel(){timer.removeCallbacks(hold);count=0;invalidate();}
+  // A secure window protects the pad content. Only the OS can suppress its own gestures.
+  final Runnable allowCapture=()->getWindow().clearFlags(WindowManager.LayoutParams.FLAG_SECURE);
+  void cancel(){
+   timer.removeCallbacks(hold);count=0;invalidate();
+   if(protectedTouch){
+    protectedTouch=false;
+    timer.removeCallbacks(allowCapture);
+    // Some screenshot gestures capture just after the final UP or CANCEL.
+    timer.postDelayed(allowCapture,400);
+   }
+  }
+  protected void onDetachedFromWindow(){
+   timer.removeCallbacks(hold);timer.removeCallbacks(allowCapture);allowCapture.run();
+   super.onDetachedFromWindow();
+  }
   void halo(Canvas c,float a,float b){
    p.setColor(0x3083f5cf);c.drawCircle(a,b,dp(42),p);p.setColor(mint);c.drawCircle(a,b,dp(6),p);
   }
@@ -723,21 +739,42 @@ public class Main extends Activity {
    int w=getWidth(),h=getHeight();
    p.setColor(0xff33434b);
    for(int a=w/2%dp(21);a<w;a+=dp(21))for(int b=h/2%dp(21);b<h;b+=dp(21))c.drawCircle(a,b,scale*.85f,p);
-   p.setTextAlign(Paint.Align.CENTER);
-   if(count>0){halo(c,x,y);if(count==2)halo(c,secondX,secondY);}
+   for(int i=0;i<count;i++)halo(c,touchX[i],touchY[i]);
+  }
+  void updateTouches(MotionEvent e){
+   int lifted=e.getActionMasked()==MotionEvent.ACTION_POINTER_UP?e.getActionIndex():-1;
+   count=0;
+   for(int i=0;i<e.getPointerCount()&&count<touchX.length;i++){
+    if(i==lifted)continue;
+    touchX[count]=e.getX(i);touchY[count]=e.getY(i);count++;
+   }
   }
   public boolean onTouchEvent(MotionEvent e){
    int a=e.getActionMasked(),n=e.getPointerCount();
-   float u=e.getX(),v=e.getY();
-   if(a==0){
-    sx=x=u;sy=y=v;rx=ry=scroll=0;start=e.getEventTime();count=max=1;moved=false;
+   if(a==MotionEvent.ACTION_DOWN){
+    firstId=e.getPointerId(0);
+    sx=x=e.getX();sy=y=e.getY();rx=ry=scroll=0;start=e.getEventTime();max=1;moved=false;
     timer.postDelayed(hold,430);
-   }else if(a==5){
-    timer.removeCallbacks(hold);max=Math.max(max,n);count=n;
+   }else if(count==0)return true;
+   if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){
+    gestures++;cancel();stats();
+    if(drag!=0){drag=0;send(0,0,0);}
+    else if(a==MotionEvent.ACTION_UP&&!moved&&max<=2&&e.getEventTime()-start<360)click(max);
+    return true;
+   }
+   updateTouches(e);
+   if(a==MotionEvent.ACTION_POINTER_DOWN){
+    if(max==1&&prefs.getBoolean("protectMultitouch",true)){
+     protectedTouch=true;timer.removeCallbacks(allowCapture);
+     getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+    }
+    timer.removeCallbacks(hold);max=Math.max(max,n);
     if(drag!=0){drag=0;send(0,0,0);moved=true;}
-    x=u;y=v;secondX=e.getX(1);secondY=e.getY(1);
-   }else if(a==2&&count>0){
+    if(max==2)centerY=(touchY[0]+touchY[1])*.5f;
+   }else if(a==MotionEvent.ACTION_MOVE){
+    // After a third finger joins, only draw contacts until all fingers lift.
     if(n==1&&max==1){
+     float u=touchX[0],v=touchY[0];
      if(Math.hypot(u-sx,v-sy)>dp(2)){moved=true;timer.removeCallbacks(hold);}
      if(moved||drag!=0){
       float gain=speed*.022f/scale;
@@ -747,18 +784,13 @@ public class Main extends Activity {
       x=u;y=v;
      }
     }else if(n==2&&max==2){
-     float nx=e.getX(1),ny=e.getY(1);
-     scroll+=(v-y+ny-secondY)*.5f/dp(17);
-     if(Math.abs(scroll)>.28||Math.hypot(u-sx,v-sy)>dp(6))moved=true;
+     float nextY=(touchY[0]+touchY[1])*.5f;
+     scroll+=(nextY-centerY)/dp(17);centerY=nextY;
+     int first=e.findPointerIndex(firstId);
+     if(Math.abs(scroll)>.28||first<0||Math.hypot(touchX[first]-sx,touchY[first]-sy)>dp(6))moved=true;
      int steps=(int)scroll;
      if(steps!=0){send(0,0,steps);scrollTick();scroll-=steps;}
-     x=u;y=v;secondX=nx;secondY=ny;
     }
-   }else if(a==6){count=n-1;x=e.getX(1-e.getActionIndex()%2);y=e.getY(1-e.getActionIndex()%2);}
-   else if(a==1||a==3){
-    gestures++;cancel();stats();
-    if(drag!=0){drag=0;send(0,0,0);}
-    else if(a==1&&!moved&&max<=2&&e.getEventTime()-start<360)click(max);
    }
    invalidate();return true;
   }

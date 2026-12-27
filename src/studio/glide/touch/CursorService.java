@@ -4,17 +4,14 @@ import android.accessibilityservice.*;
 import android.app.*;
 import android.content.*;
 import android.graphics.*;
-import android.graphics.drawable.GradientDrawable;
 import android.os.*;
 import android.view.*;
 import android.view.accessibility.AccessibilityEvent;
-import android.widget.*;
 
 public final class CursorService extends AccessibilityService {
  static CursorService running;
  WindowManager wm;
  Pointer arrow;
- TextView stop;
  Direct session;
  int buttons,scroll,generation;
  boolean busy;
@@ -32,7 +29,6 @@ public final class CursorService extends AccessibilityService {
  void testMode(boolean testing){
   if(arrow==null)return;
   arrow.setVisibility(testing?View.INVISIBLE:View.VISIBLE);
-  if(stop!=null)stop.setVisibility(testing?View.INVISIBLE:View.VISIBLE);
   buttons=scroll=0;
   if(stroke!=null&&!busy)pump();
  }
@@ -46,15 +42,6 @@ public final class CursorService extends AccessibilityService {
    p.gravity=Gravity.TOP|Gravity.LEFT;p.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
    if(Build.VERSION.SDK_INT>=30)p.setFitInsetsTypes(0);
    wm.addView(arrow,p);
-   stop=new TextView(this);stop.setText("■  停止");stop.setTextSize(13);stop.setTextColor(0xff83f5cf);
-   stop.setGravity(Gravity.CENTER);
-   GradientDrawable bg=new GradientDrawable();bg.setColor(0xee14272b);bg.setCornerRadius(80);stop.setBackground(bg);
-   stop.setOnClickListener(v->terminate());
-   float density=getResources().getDisplayMetrics().density;
-   WindowManager.LayoutParams sp=new WindowManager.LayoutParams((int)(78*density),(int)(42*density),
-    WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE,PixelFormat.TRANSLUCENT);
-   sp.gravity=Gravity.TOP|Gravity.END;sp.x=(int)(10*density);sp.y=(int)(12*density);
-   wm.addView(stop,sp);
    return true;
   }catch(Exception e){hide();return false;}
  }
@@ -66,8 +53,7 @@ public final class CursorService extends AccessibilityService {
    }catch(Exception ignored){}
   }
   if(arrow!=null)try{wm.removeView(arrow);}catch(Exception ignored){}
-  if(stop!=null)try{wm.removeView(stop);}catch(Exception ignored){}
-  arrow=null;stop=null;session=null;buttons=scroll=0;busy=false;stroke=null;
+  arrow=null;session=null;buttons=scroll=0;busy=false;stroke=null;
  }
  void input(Direct d,int frame){
   if(session!=d||arrow==null)return;
