@@ -50,7 +50,25 @@ public final class WifiMotionTest {
   check(g.action(600,false)==0&&g.action(700,true)==0);
   System.out.println("Verified four-finger app switching, three-finger Home, Recents, hold, reversal and cancellation");
  }
+ static void cursorPan(){
+  for(float x:new float[]{18.5f,500,963})for(float y:new float[]{20,300,581.5f}){
+   for(int[] delta:new int[][]{{80,0},{-80,0},{0,80},{0,-80}}){
+    CursorPan pan=new CursorPan(x,y);
+    pan.move(delta[0],delta[1],1000,600);
+    check(pan.startX==x&&pan.startY==y&&pan.canStart(1));
+    check(pan.x==Math.max(1,Math.min(998,x+delta[0])));
+    check(pan.y==Math.max(1,Math.min(598,y+delta[1])));
+   }
+  }
+  CursorPan edge=new CursorPan(5,595);
+  edge.move(-100,0,1000,600);check(!edge.canStart(1));
+  edge.move(40,0,1000,600);check(edge.canStart(1)&&edge.x==41&&edge.startX==5);
+  CursorPan shortSwipe=new CursorPan(350,579);
+  shortSwipe.move(0,120,1000,600);check(!shortSwipe.canStart(2));
+  System.out.println("Verified cursor anchors, clipped endpoints, edge reversal and tap prevention");
+ }
  public static void main(String[] args){
+  cursorPan();
   navigation();
   Frames f=new Frames();
   for(int b=0;b<=3;b++)for(int x=-5000;x<=5000;x+=37)for(int y=-4500;y<=4500;y+=311){

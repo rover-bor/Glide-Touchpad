@@ -6,7 +6,7 @@
 
 把 Android 手机变成无线或有线触控板。单指移动光标，双指滚动页面，长按拖动文件。手机和平板共用一个 APK，打开右上角齿轮就能切换角色。
 
-**[下载 Glide 3.5.0 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.5.0/Glide-3.5.0.apk)**　·　[版本记录与校验文件](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
+**[下载 Glide 3.5.1 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.5.1/Glide-3.5.1.apk)**　·　[版本记录与校验文件](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
 
 适用于 Android 9 及以上版本。应用内不需要登录账号，触控数据在设备间传输。
 
@@ -16,6 +16,13 @@
 | 横竖屏跟随系统旋转，默认隐藏左右键 | 调节灵敏度，分别开启三指和四指手势 |
 
 ## 更新日志
+
+### [3.5.1](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.5.1)
+
+- 修复 Wi-Fi Direct 双指滑动起点偏移。横滑和竖滑都从光标尖端开始，分栏或局部列表可以直接指向要滚动的区域。
+- 滑动到屏幕边缘时会缩短行程。贴边向外滑、剩余距离过短时忽略这次滑动，避免误点。
+
+**从 3.5.0 升级**　两端可直接覆盖安装，配对和手势设置会保留。此次修复在接收端生效，无需新增权限。
 
 ### [3.5.0](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.5.0)
 
@@ -100,13 +107,15 @@
 | 单指滑动 | 移动光标。Wi-Fi 模式下，滑动越快，光标移动的倍率越高 |
 | 单指轻点 | 左键点击 |
 | 两指同时轻点 | 蓝牙、USB 发送右键，Wi-Fi 模式执行系统返回 |
-| 两指上下滑动 | 滚动页面 |
+| 两指上下滑动 | 滚动页面。Wi-Fi 模式下，先将光标尖端移到要滚动的区域 |
 | 两指左右滑动 | Wi-Fi 模式下，先将光标移到目标区域，再用双指同向滑动。可翻桌面、切换照片或滚动横向列表，具体取决于目标应用 |
 | 三指上滑后松手 | 开启「三指手势」后回到平板桌面 |
 | 三指上滑后停住 | 保持三指接触约 0.4 秒，打开平板最近任务。松手不会再回到桌面 |
 | 四指右滑 | 切到上一个应用 |
 | 四指左滑 | 切到下一个应用。想切回刚才的应用，可以在右滑后紧接着左滑 |
 | 长按后移动 | 拖拽。也可以打开「显示左右键」，按住左键再移动 |
+
+**双指滑动**　Wi-Fi 模式下，横滑和竖滑的起点与单击的位置相同，滑动过程中光标保持原位。需要更长的滑动距离时，可先在目标区域内把光标往滑动的反方向挪一点。
 
 **开启多指手势**　手机选择「触控板 → Wi-Fi Direct」，点右上角齿轮。三指和四指开关相互独立，默认均关闭。关闭时对应的手势只显示触点。第四指加入会取消尚未触发的三指手势。蓝牙、USB 仍只显示三指和四指触点。在接收端「功能测试」页可以查看收到的手势指令，不会离开测试页。
 
@@ -153,7 +162,7 @@ Wi-Fi 模式会按时间顺序处理触控采样，并以 1/16 dp 为单位传�
 | [Cable.java](src/studio/glide/touch/Cable.java) · [Frames.java](src/studio/glide/touch/Frames.java) | USB 鼠标与输入报告 |
 | [WifiMotion.java](src/studio/glide/touch/WifiMotion.java) · [WifiMotionTest.java](tests/WifiMotionTest.java) | Wi-Fi 指针平滑、加速和手势测试 |
 | [NavigationGesture.java](src/studio/glide/touch/NavigationGesture.java) | 三指上滑与悬停、四指横滑和取消判定 |
-| [CursorService.java](src/studio/glide/touch/CursorService.java) · [MouseIcon.java](src/studio/glide/touch/MouseIcon.java) | 手势执行、指针绘制 |
+| [CursorService.java](src/studio/glide/touch/CursorService.java) · [CursorPan.java](src/studio/glide/touch/CursorPan.java) · [MouseIcon.java](src/studio/glide/touch/MouseIcon.java) | 手势执行、指针绘制 |
 | [CheckPage.java](src/studio/glide/touch/CheckPage.java) · [FramesTest.java](tests/FramesTest.java) | 实机测试页与报告编码测试 |
 
 反馈问题时请附设备型号、系统版本、连接方式以及测试页未通过的项目。请勿附配对码、密钥或含私人信息的截图。

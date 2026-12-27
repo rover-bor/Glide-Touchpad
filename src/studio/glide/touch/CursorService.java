@@ -15,19 +15,15 @@ public final class CursorService extends AccessibilityService {
  Pointer arrow;
  Direct session;
  int buttons,generation;
- static class Pan {
-  float dx,dy;
-  boolean ended;
- }
  // Coalesce motion only within a single swipe while Android completes the previous segment.
- final ArrayDeque<Pan> pans=new ArrayDeque<>();
+ final ArrayDeque<CursorPan> pans=new ArrayDeque<>();
  boolean swiping;
  boolean busy;
  float px,py;
  GestureDescription.StrokeDescription stroke;
  final Handler handler=new Handler(Looper.getMainLooper());
  final Runnable idlePan=()->{
-  Pan last=pans.peekLast();
+  CursorPan last=pans.peekLast();
   if(last!=null){last.ended=true;pump();}
  };
  void resetInput(){
@@ -86,14 +82,14 @@ public final class CursorService extends AccessibilityService {
    handler.removeCallbacks(idlePan);idlePan.run();return;
   }
   if(type==Frames.PAN){
-   if((buttons&1)!=0)return;
-   Pan pan=pans.peekLast();
+   if((buttons&1)!=0||arrow.getWidth()<3||arrow.getHeight()<3)return;
+   CursorPan pan=pans.peekLast();
    if(pan==null||pan.ended){
     if(pans.size()>=8)return;
-    pan=new Pan();pans.addLast(pan);
+    pan=new CursorPan(arrow.x,arrow.y);pans.addLast(pan);
    }
-   pan.dx+=Frames.dx(frame)*arrow.density/Frames.UNIT;
-   pan.dy+=Frames.dy(frame)*arrow.density/Frames.UNIT;
+   float unit=arrow.density/Frames.UNIT;
+   pan.move(Frames.dx(frame)*unit,Frames.dy(frame)*unit,arrow.getWidth(),arrow.getHeight());
    // A pause must not turn into a long press in the target app.
    handler.removeCallbacks(idlePan);handler.postDelayed(idlePan,180);
   }else{
@@ -118,15 +114,9 @@ public final class CursorService extends AccessibilityService {
   GestureDescription.StrokeDescription swipe=new GestureDescription.StrokeDescription(path,0,210);
   dispatchGesture(new GestureDescription.Builder().addStroke(swipe).build(),null,handler);
  }
- static float limit(float v,float min,float max){return Math.max(min,Math.min(max,v));}
- // Keep the target row/column under the pointer, leaving room for a page turn.
- float start(float at,float delta,int size){
-  if(delta==0)return limit(at,1,size-2);
-  return delta<0?limit(at,size*.60f,size*.90f):limit(at,size*.10f,size*.40f);
- }
  void pump(){
   if(busy||arrow==null||arrow.getWidth()==0)return;
-  Pan pan=pans.peekFirst();
+  CursorPan pan=pans.peekFirst();
   boolean continuing=stroke!=null;
   boolean swipe=continuing?swiping:pan!=null;
   boolean down;
@@ -135,20 +125,16 @@ public final class CursorService extends AccessibilityService {
   try{
    if(swipe){
     if(!continuing){
-     // Ignore sub-slop deltas after idle or a quick reversal, never synthesize a tap.
-     if(Math.hypot(pan.dx,pan.dy)<12*arrow.density){
+     if(!pan.canStart(arrow.density)){
       if(pan.ended){pans.removeFirst();pump();}
       return;
      }
-     px=start(arrow.x,pan.dx,arrow.getWidth());
-     py=start(arrow.y,pan.dy,arrow.getHeight());
+     px=pan.startX;py=pan.startY;
     }
     down=pan!=null&&!pan.ended;
     x=px;y=py;
     if(pan!=null){
-     x=limit(px+pan.dx,1,arrow.getWidth()-2);
-     y=limit(py+pan.dy,1,arrow.getHeight()-2);
-     pan.dx=pan.dy=0;
+     x=pan.x;y=pan.y;
      if(!down)pans.removeFirst();
     }
    }else{
