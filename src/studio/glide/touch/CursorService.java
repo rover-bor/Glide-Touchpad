@@ -11,6 +11,7 @@ import java.util.ArrayDeque;
 
 public final class CursorService extends AccessibilityService {
  static CursorService running;
+ BroadcastReceiver shutdown;
  WindowManager wm;
  Pointer arrow;
  Direct session;
@@ -29,12 +30,37 @@ public final class CursorService extends AccessibilityService {
  void resetInput(){
   handler.removeCallbacks(idlePan);buttons=0;pans.clear();
  }
- public void onAccessibilityEvent(AccessibilityEvent e){}
+ boolean watching,desktop;
+ void watchDesktop(boolean on){
+  if(watching==on)return;
+  if(desktop&&session!=null)session.a.wifiMacReset();
+  desktop=false;watching=on;
+  if(arrow!=null)arrow.setVisibility(View.VISIBLE);
+  AccessibilityServiceInfo info=getServiceInfo();
+  if(info!=null){
+   info.eventTypes=on?AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED:0;
+   info.notificationTimeout=on?0:100;
+   setServiceInfo(info);
+  }
+ }
+ public void onAccessibilityEvent(AccessibilityEvent e){
+  if(!watching||session==null||e.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
+  boolean remote=MacHid.desktop(e.getPackageName(),e.getClassName());
+  if(desktop==remote)return;
+  if(!remote)session.a.wifiMacReset();
+  desktop=remote;
+  if(arrow!=null)arrow.setVisibility(remote?View.INVISIBLE:View.VISIBLE);
+ }
  public void onInterrupt(){terminate();}
  protected void onServiceConnected(){
   running=this;wm=getSystemService(WindowManager.class);
+  GestureStartup.bound(this);
+  if(shutdown==null)shutdown=GestureStartup.watchShutdown(this);
  }
- public void onDestroy(){terminate();if(running==this)running=null;super.onDestroy();}
+ public void onDestroy(){
+  if(shutdown!=null){unregisterReceiver(shutdown);shutdown=null;}
+  terminate();if(running==this)running=null;super.onDestroy();
+ }
  void terminate(){if(session!=null)session.end("手势服务已停止");hide();}
  void testMode(boolean testing){
   if(arrow==null)return;
@@ -56,6 +82,7 @@ public final class CursorService extends AccessibilityService {
   }catch(Exception e){hide();return false;}
  }
  void hide(){
+  watchDesktop(false);
   generation++;handler.removeCallbacksAndMessages(null);
   if(stroke!=null){
    try{Path path=new Path();path.moveTo(px,py);
@@ -66,7 +93,7 @@ public final class CursorService extends AccessibilityService {
   arrow=null;session=null;resetInput();busy=swiping=false;stroke=null;
  }
  void input(Direct d,int frame){
-  if(session!=d||arrow==null)return;
+  if(session!=d||arrow==null||desktop)return;
   if(getSystemService(KeyguardManager.class).isDeviceLocked()){terminate();return;}
   int type=frame>>>24;
   if(type==Frames.PREVIOUS||type==Frames.NEXT){

@@ -14,21 +14,26 @@ final class AutoConnectDialog extends Dialog {
  final List<String> ids;
  String selected,last;
  boolean editing;
+ final boolean bluetooth;
+ final LinearLayout header,footer;
 
  AutoConnectDialog(Main activity){
   super(activity);a=activity;
   requestWindowFeature(Window.FEATURE_NO_TITLE);
   setCanceledOnTouchOutside(true);
-  body=a.row(true);
-  body.setPadding(a.dp(20),a.dp(14),a.dp(20),a.dp(20));
+  bluetooth=a.mode==Main.BT;
+  LinearLayout root=a.row(true);root.setPadding(a.dp(20),a.dp(12),a.dp(20),a.dp(18));
+  header=a.row(true);body=a.row(true);footer=a.row(true);
   ScrollView scroll=new ScrollView(a);scroll.addView(body,-1,-2);
-  setContentView(scroll);
-  Window w=getWindow();w.setBackgroundDrawable(a.box(a.bg,26));
-  w.setLayout(Math.min(a.dp(396),a.dp(a.getResources().getConfiguration().screenWidthDp-28)),-2);
-  a.wake(w);
-  ids=new ArrayList<>(a.savedPeers().getAll().keySet());
-  ids.sort(Comparator.comparing(a::peerName));
-  last=selected=a.autoTarget();
+  a.add(root,header,-1,-2,0);a.add(root,scroll,-1,-2,1);a.add(root,footer,-1,-2,0);
+  setContentView(root);GlideDialog.style(a,this);
+  if(bluetooth){
+   ids=a.btAuto.devices();last=selected=a.btAuto.selected();
+  }else{
+   ids=new ArrayList<>(a.savedPeers().getAll().keySet());
+   ids.sort(Comparator.comparing(a::peerName));
+   last=selected=a.autoTarget();
+  }
   render();
  }
  TextView left(String value,int size,int color){
@@ -45,34 +50,37 @@ final class AutoConnectDialog extends Dialog {
   button.setBackground(a.box(fill,22));return button;
  }
  void render(){
-  body.removeAllViews();
-  Switch enabled=a.styledSwitch("自动连接",selected!=null);
-  enabled.setTextSize(20);enabled.setPadding(0,0,0,0);enabled.setEnabled(!ids.isEmpty());
+  header.removeAllViews();body.removeAllViews();footer.removeAllViews();
+  Switch enabled=a.styledSwitch(bluetooth?"蓝牙自动连接":"自动连接",selected!=null);
+  enabled.setTextSize(20);enabled.setPadding(0,0,0,0);enabled.setEnabled(!ids.isEmpty()||selected!=null);
   enabled.setOnCheckedChangeListener((v,on)->{
    selected=on?(last!=null?last:ids.get(0)):null;
    render();
   });
-  a.add(body,enabled,-1,44,0);
+  a.add(header,enabled,-1,44,0);
   if(ids.isEmpty()){
-   help("还没有配对设备。首次手动连接时，请在接收端核对配对码并勾选「记住设备」。");
+   help(bluetooth?"请先在系统蓝牙设置中配对设备。":"还没有配对设备。首次手动连接时，请在接收端核对配对码并勾选「记住设备」。");
   }else{
-   help(a.receive?"打开接收端时，自动等待选中的触控板。":"打开触控板时，自动连接选中的接收端。");
+   if(bluetooth)help(a.receive?"打开蓝牙接收端时，自动与选中的触控板建立低延迟连接。":"打开蓝牙触控板时，自动连接选中的设备。手动断开后本次暂停。");
+   else help(a.receive?"打开接收端时，自动等待选中的触控板。":"打开触控板时，自动连接选中的接收端。");
    a.gap(body,10);
    LinearLayout header=a.row(false);
-   a.add(header,left(a.receive?"已配对的触控板":"已配对的接收端",13,a.muted),0,40,1);
+   a.add(header,left(bluetooth?"已配对的蓝牙设备":a.receive?"已配对的触控板":"已配对的接收端",13,a.muted),0,40,1);
    TextView manage=a.label(editing?"取消管理":"管理",13,a.mint);
    manage.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
    manage.setOnClickListener(v->{editing=!editing;render();});
-   a.add(header,manage,72,40,0);a.add(body,header,-1,-2,0);
+   if(!bluetooth)a.add(header,manage,72,40,0);
+   a.add(body,header,-1,-2,0);
    for(String id:ids){device(id);a.gap(body,6);}
   }
-  a.gap(body,12);
+  a.gap(footer,12);
   TextView done=action("完成",a.bg,a.mint);
   done.setOnClickListener(v->{
-   if(!Objects.equals(selected,a.autoTarget()))a.selectTarget(selected==null?"":selected);
+   if(bluetooth){if(!Objects.equals(selected,a.btAuto.selected()))a.btAuto.choose(selected);}
+   else if(!Objects.equals(selected,a.autoTarget()))a.selectTarget(selected==null?"":selected);
    dismiss();
   });
-  a.add(body,done,-1,46,0);
+  a.add(footer,done,-1,46,0);
  }
  void device(String id){
   boolean chosen=id.equals(selected);
@@ -88,12 +96,12 @@ final class AutoConnectDialog extends Dialog {
   icon.setText("━");icon.setTextSize(8);icon.setTextColor(chosen?a.mint:a.muted);
   a.add(item,icon,a.receive?17:28,a.receive?28:21,0);a.gap(item,13);
   LinearLayout text=a.row(true);
-  String name=a.peerName(id);
+  String name=bluetooth?a.btAuto.name(id):a.peerName(id);
   a.add(text,left(name.isEmpty()?(a.receive?"触控板":"接收端"):name,16,a.white),-1,25,0);
-  boolean current=a.direct!=null&&a.direct.connected&&id.equals(a.direct.peerId);
+  boolean current=bluetooth?a.host!=null&&a.host.getAddress().equals(id):a.direct!=null&&a.direct.connected&&id.equals(a.direct.peerId);
   String status=current?"已连接":chosen?"自动连接":"已配对";
-  if(a.receive&&PadTrust.PREVIEW.equals(a.trustedPads.getString(id,"")))status+=" · 仅预览";
-  a.add(text,left(status+"  ·  "+id.substring(0,6),12,chosen?a.mint:a.muted),-1,20,0);
+  if(!bluetooth&&a.receive&&PadTrust.PREVIEW.equals(a.trustedPads.getString(id,"")))status+=" · 仅预览";
+  a.add(text,left(status+"  ·  "+(bluetooth?id.substring(12):id.substring(0,6)),12,chosen?a.mint:a.muted),-1,20,0);
   a.add(item,text,0,-2,1);
   if(editing){
    TextView forget=a.label("忘记",14,0xffffaaa4);forget.setOnClickListener(v->confirmForget(id));
@@ -108,7 +116,7 @@ final class AutoConnectDialog extends Dialog {
   a.add(body,item,-1,72,0);
  }
  void confirmForget(String id){
-  body.removeAllViews();
+  header.removeAllViews();body.removeAllViews();footer.removeAllViews();
   a.add(body,left("忘记设备？",20,a.white),-1,46,0);
   help("将断开与「"+a.peerLabel(id)+"」的连接。下次使用时需重新核对配对码。");
   a.gap(body,22);LinearLayout bar=a.row(false);

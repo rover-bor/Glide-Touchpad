@@ -1,4 +1,4 @@
-# Windows / PowerShell, JDK 17 and Android SDK 35. No Gradle or network access required.
+# Windows / PowerShell, JDK 17, Android SDK 35 and Python 3.8+. First build fetches pinned dependencies.
 param(
     [string]$Sdk = $env:ANDROID_HOME,
     [string]$BuildTools,
@@ -21,26 +21,33 @@ $oldPass = $env:GLIDE_PASS
 try {
     $work = "build\run-$([guid]::NewGuid().ToString('N'))"
     New-Item -ItemType Directory -Force "$work\classes","$work\dex","$work\tests" | Out-Null
+    if (Get-Command py -ErrorAction SilentlyContinue) {
+        py -3 tools\prepare_deps.py $work
+    } else {
+        python tools\prepare_deps.py $work
+    }
+    Assert-Success
+    $deps = (Get-ChildItem "$work\deps" -Filter '*.jar' -File | Sort-Object FullName).FullName
     $sources = (Get-ChildItem src -Recurse -Filter '*.java' -File | Sort-Object FullName).FullName
     & "$BuildTools\aapt2.exe" compile --dir res -o "$work\res.zip"
     Assert-Success
     & "$BuildTools\aapt2.exe" link -I $PlatformJar --manifest AndroidManifest.xml -o "$work\base.apk" "$work\res.zip"
     Assert-Success
-    javac -encoding UTF-8 --release 8 -classpath $PlatformJar -d "$work\classes" $sources
+    javac -encoding UTF-8 --release 8 -classpath "$PlatformJar;$work\deps\*" -d "$work\classes" $sources
     Assert-Success
-    javac -encoding UTF-8 --release 8 -classpath "$work\classes" -d "$work\tests" tests\FramesTest.java tests\PadTrustTest.java tests\WifiMotionTest.java
+    $tests = Get-ChildItem tests -Filter '*Test.java' -File | Sort-Object Name
+    $testSources = (Get-ChildItem tests -Filter '*.java' -File | Sort-Object Name).FullName
+    javac -encoding UTF-8 --release 8 -classpath "$work\classes;$work\deps\*" -d "$work\tests" $testSources
     Assert-Success
-    java -cp "$work\classes;$work\tests" studio.glide.touch.FramesTest
-    Assert-Success
-    java -cp "$work\classes;$work\tests" studio.glide.touch.PadTrustTest
-    Assert-Success
-    java -cp "$work\classes;$work\tests" studio.glide.touch.WifiMotionTest
-    Assert-Success
+    foreach ($test in $tests) {
+        java -cp "$work\classes;$work\tests;$work\deps\*" "studio.glide.touch.$($test.BaseName)"
+        Assert-Success
+    }
     jar cf "$work\app.jar" -C "$work\classes" .
     Assert-Success
-    java -cp "$BuildTools\lib\d8.jar" com.android.tools.r8.D8 --lib $PlatformJar --min-api 28 --output "$work\dex" "$work\app.jar"
+    java -cp "$BuildTools\lib\d8.jar" com.android.tools.r8.D8 --lib $PlatformJar --min-api 28 --output "$work\dex" "$work\app.jar" $deps
     Assert-Success
-    jar uf "$work\base.apk" -C "$work\dex" classes.dex
+    jar uf "$work\base.apk" -C "$work\dex" . -C "$work\package" .
     Assert-Success
     & "$BuildTools\zipalign.exe" -f 4 "$work\base.apk" "$work\aligned.apk"
     Assert-Success

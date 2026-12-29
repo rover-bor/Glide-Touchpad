@@ -28,6 +28,21 @@ public class Main extends Activity {
  static final int BT=0,WIFI=1,USB=2;
  final String[] modesList={"蓝牙","Wi-Fi Direct","USB 直连"};
  Direct direct;
+ final WifiMac localMac=new WifiMac(this);
+ final WirelessStartup wirelessStartup=new WirelessStartup(this);
+ final GestureStartup gestureStartup=new GestureStartup(this);
+ final RecoverySetup recoverySetup=new RecoverySetup(this);
+ final PhoneSetup phoneSetup=new PhoneSetup(this);
+ final SetupGuide guide=new SetupGuide(this);
+ boolean wifiMac(){return mode==WIFI&&!receive&&prefs.getBoolean("wifiMac",false);}
+ boolean wifiMacReady(){return receive&&mode==WIFI&&localMac.enabled()&&localMac.ready;}
+ void wifiMacInput(int frame){
+  CursorService service=CursorService.running;
+  if(wifiMacReady()&&service!=null&&service.session==direct&&service.desktop&&localMac.worker!=null)
+   localMac.worker.input(frame);
+ }
+ void wifiMacReset(){localMac.reset();}
+ void wifiMacChanged(){if(mode==WIFI&&!receive)updateTransport();}
  Cable cable;
  CursorService.Pointer demo;
  CheckPage check;
@@ -37,6 +52,7 @@ public class Main extends Activity {
  boolean linked(){return mode==BT?host!=null&&ready:mode==WIFI?direct!=null&&direct.connected:cable!=null&&cable.connected;}
  void transportState(String detail){
   transportMessage=detail;
+  if(receive&&mode==WIFI&&linked())localMac.session();
   android.util.Log.i("GlideDirect",detail.startsWith("请核对")?"verification":detail);
   updateTransport();
  }
@@ -47,7 +63,7 @@ public class Main extends Activity {
    receiverStatus.setText(transportMessage.isEmpty()?(mode==USB?"等待手机通过 USB 注册鼠标":"等待建立直连"):transportMessage);
    if(mode==WIFI){
     action.setText(active()?"停止 Wi-Fi Direct":"开始接收");
-    hand.setText(canControl()?"✓  无障碍已开启 · 管理":"开启无障碍，控制其他应用  ›");
+    hand.setText(gestureStartup.restoring()?"3 秒后恢复无障碍 · 点此取消":canControl()?"✓  无障碍已开启 · 管理":"开启无障碍，控制其他应用  ›");
     boolean preview=direct!=null&&direct.preview&&direct.connected;
     hand.setVisibility(!active()||preview?View.VISIBLE:View.GONE);
     hand.setTextColor(canControl()?mint:0xffffd597);
@@ -57,10 +73,15 @@ public class Main extends Activity {
   }else{
    link.setText(active()?(linked()?"断开连接":"取消连接"):prompt);
    link.setBackground(box(linked()?0xff22443f:mint,24));link.setTextColor(linked()?mint:bg);
+   if(wifiMac()&&linked()){
+    diag.setText(direct.macReady()?"Mac 远控已就绪 · 请在平板进入 OPPO 远程桌面":"等待平板开启 Mac 远控 · 需记住设备并允许控制");
+    return;
+   }
    diag.setText(transportMessage.isEmpty()?(mode==USB?"触控板端需开启 OTG，使用 USB 数据线":"请先在接收端点「开始接收」"):transportMessage);
   }
  }
  void endTransport(String reason){
+  if(receive&&mode==WIFI)localMac.stop();
   if(direct!=null){direct.close();direct=null;}
   if(cable!=null){cable.close();cable=null;}
   transportState(reason);
@@ -68,6 +89,9 @@ public class Main extends Activity {
  }
  void changeMode(int m){
   if(mode==m)return;
+  guide.close();phoneSetup.leave();
+  recoverySetup.leave();
+  wirelessStartup.cancel();gestureStartup.cancel();
   awaitingService=false;
   if(!receive)release();
   menuRequested=pairing=false;resumeTarget=null;
@@ -102,26 +126,30 @@ public class Main extends Activity {
    catch(Exception unavailable){awaitingService=false;note("请前往系统设置 → 无障碍 → 已下载的应用");}
   }
  }
- void gesturesSettings(){gesturePrompt(false);}
+ void gesturesSettings(){
+  if(gestureStartup.restoring())gestureStartup.interrupt();
+  else gesturePrompt(false);
+ }
  void gesturePrompt(boolean begin){
   boolean on=canControl();
   boolean preview=direct!=null&&direct.preview;
-  AlertDialog.Builder ui=new AlertDialog.Builder(this)
-   .setTitle(on?"Wi-Fi 触控已就绪":"控制其他应用需要无障碍权限")
-   .setMessage((on?"你已开启「Glide · Wi-Fi 触控」。":(preview?"本次连接只能在 Glide 内预览。开启前会结束本次预览。\n\n":"")+
+  GlideDialog ui=new GlideDialog(this,on?"Wi-Fi 触控已就绪":"控制其他应用需要无障碍权限")
+   .message((on?"你已开启「Glide · Wi-Fi 触控」。":(preview?"本次连接只能在 Glide 内预览。开启前会结束本次预览。\n\n":"")+
       "在「已下载的应用 / Downloaded apps」选择「Glide · Wi-Fi 触控」，手动打开服务并返回。无需开启快捷方式。")+
       "\n\n连接已授权的触控板后，对方可在本机点击、滚动、拖动、返回、回到桌面、打开最近任务和切换应用。Glide 不请求读取窗口内容。要结束控制，请返回 Glide 点「停止 Wi-Fi Direct」或锁屏。")
-   .setPositiveButton(on?"管理服务":"去开启",(d,i)->openGesturePage(!on&&(begin||preview)))
-   .setNegativeButton("取消",null);
-  if(begin&&!on)ui.setNeutralButton("仅预览",(d,i)->beginTransport(true));
-  ui.show();
+   .negative("取消",null)
+   .positive(on?"管理服务":"去开启",(d,i)->openGesturePage(!on&&(begin||preview)));
+  if(begin&&!on)ui.alternate("仅预览",(d,i)->beginTransport(true));
+  ui.open();
  }
  void startTransport(){beginTransport(false);}
  void beginTransport(boolean previewOnly){beginTransport(previewOnly,null);}
  void beginTransport(boolean previewOnly,String target){
+  if(recoverySetup.showing()||phoneSetup.showing()||localMac.dialog!=null)return;
+  if(target==null&&gestureStartup.restoring())gestureStartup.interrupt();
   timer.removeCallbacks(autoStart);
   if(active()){endTransport("连接已停止");return;}
-  if(mode==BT){if(receive)receiverMenu();else connectMenu();return;}
+  if(mode==BT){if(receive)receiverMenu();else if(host==null)connectMenu();return;}
   if(mode==USB){
    if(receive)return;
    cable=new Cable(this);transportState("选择设备并允许 USB 访问");cable.start();return;
@@ -148,11 +176,13 @@ public class Main extends Activity {
   if(receive)return;
   if(mode!=BT){updateTransport();return;}
   String info=!ready?"鼠标服务未就绪":host==null?"等待蓝牙鼠标连接":(boot?"Boot":"HID")+" · 触摸 "+gestures+" · 已提交 "+sent+" · 失败 "+failedReports;
+  if(macRemote())info=(boot?"Boot 模式不支持 Mac 手势":"Mac 远控")+" · "+info;
   syncLink();diag.setText(info);
   diag.setTextColor(failedReports>0?0xffffb380:muted);
   android.util.Log.i("GlideHID",info);
  }
  void testPointer(){
+  if(wifiMac()){note("请在 OPPO 远控全屏中滑动测试");return;}
   if(!linked()){note("请先建立连接");return;}
   int targetMode=mode;
   BluetoothDevice target=host;
@@ -193,14 +223,21 @@ public class Main extends Activity {
   scale=getResources().getDisplayMetrics().density;
   trustedPads=getSharedPreferences("trusted_wifi_pads",MODE_PRIVATE);
   trustedReceivers=getSharedPreferences("trusted_wifi_receivers",MODE_PRIVATE);
+  new Thread(PhoneGrant::discardOrphan,"Glide temporary key cleanup").start();
   prefs=getPreferences(0);speed=prefs.getInt("speed",100);
   bt=getSystemService(BluetoothManager.class).getAdapter();
   mode=prefs.getInt("mode",BT);
   receive=prefs.getBoolean("receive",getResources().getConfiguration().smallestScreenWidthDp>=600);
+  if(b==null)gestureStartup.launched(getIntent());
   render();
   IntentFilter f=new IntentFilter(BluetoothAdapter.ACTION_STATE_CHANGED);
   f.addAction(BluetoothDevice.ACTION_BOND_STATE_CHANGED);
   if(Build.VERSION.SDK_INT>=33)registerReceiver(events,f,Context.RECEIVER_EXPORTED);else registerReceiver(events,f);
+ }
+ @Override protected void onNewIntent(Intent intent){
+  super.onNewIntent(intent);
+  gestureStartup.launched(intent);
+  if(visible)gestureStartup.arm();
  }
  boolean receive;
  TextView receiverStatus,action;
@@ -215,6 +252,9 @@ public class Main extends Activity {
  };
  void switchRole(boolean next){
   if(receive==next)return;
+  guide.close();phoneSetup.leave();
+  recoverySetup.leave();
+  wirelessStartup.cancel();gestureStartup.cancel();
   if(settings!=null)settings.dismiss();
   awaitingService=false;
   if(mode!=BT)endTransport("");
@@ -234,24 +274,40 @@ public class Main extends Activity {
   render();
  }
  void receiverMenu(){
-  if(Link.active){stopService(new Intent(this,Link.class));return;}
+  if(Link.active){btAuto.pause();stopService(new Intent(this,Link.class));return;}
   if(bt==null){note("此设备没有蓝牙");return;}
   if(Build.VERSION.SDK_INT>=31&&checkSelfPermission(BLUETOOTH_CONNECT)!=0){
    requestPermissions(new String[]{BLUETOOTH_CONNECT},4);return;
   }
   if(!bt.isEnabled()){startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),5);return;}
-  ArrayList<BluetoothDevice> devices=new ArrayList<>(bt.getBondedDevices());
-  String last=prefs.getString("source","");
-  devices.sort(Comparator.comparing(d->!last.equals(d.getAddress())));
-  ArrayList<String> names=new ArrayList<>();
-  for(BluetoothDevice d:devices)names.add(name(d));
-  names.add("打开系统蓝牙设置");
-  new AlertDialog.Builder(this).setTitle("选择运行 Glide 的触控设备").setItems(names.toArray(new String[0]),(dialog,i)->{
-   if(i==devices.size()){startActivity(new Intent(android.provider.Settings.ACTION_BLUETOOTH_SETTINGS));return;}
-   String address=devices.get(i).getAddress();prefs.edit().putString("source",address).apply();
-   startForegroundService(new Intent(this,Link.class).putExtra("address",address));
-  }).setNegativeButton("取消",null).show();
+  bluetoothDevices(true);
  }
+ void bluetoothDevices(boolean source){
+  ArrayList<BluetoothDevice> devices=new ArrayList<>(bt.getBondedDevices());
+  String last=prefs.getString(source?"source":"lastDevice","");
+  devices.sort(Comparator.comparing((BluetoothDevice d)->!last.equals(d.getAddress()))
+    .thenComparing(this::name,String.CASE_INSENSITIVE_ORDER));
+  String[] names=new String[devices.size()];
+  for(int i=0;i<names.length;i++)names[i]=name(devices.get(i));
+  boolean recent=names.length>0&&last.equals(devices.get(0).getAddress());
+  GlideDialog list=new GlideDialog(this,source?"选择触控设备":"连接蓝牙设备");
+  if(names.length==0)list.message(source?"请在系统蓝牙设置中与触控板配对。":"还没有已配对的设备。添加后，在对方的蓝牙设置中搜索本机。");
+  else list.message(source?"选择已配对、正在运行 Glide 的触控板。":"选择已配对的设备，或添加新设备。")
+    .choices(names,recent?0:-1,(dialog,i)->{
+     BluetoothDevice device=devices.get(i);
+     if(!device.getAddress().equals(btAuto.selected()))btAuto.pause();
+     if(!source){connect(device);return;}
+     String address=device.getAddress();prefs.edit().putString("source",address).apply();
+     startForegroundService(new Intent(this,Link.class).putExtra("address",address));
+    });
+  list.negative("取消",null).positive(source?"系统蓝牙设置":"添加新设备",(dialog,i)->{
+   if(source){startActivity(new Intent(Settings.ACTION_BLUETOOTH_SETTINGS));return;}
+   btAuto.pause();pairing=true;timer.postDelayed(()->pairing=false,130000);note("请在另一台设备的蓝牙设置中搜索 "+bt.getName());
+   try{startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,120),3);}
+   catch(Exception e){pairing=false;note("请打开系统蓝牙页面进行配对");}
+  }).open();
+ }
+ final Set<GlideDialog> dialogs=new HashSet<>();
  Dialog settings;
  void immersive(){
   Window w=getWindow();
@@ -268,6 +324,7 @@ public class Main extends Activity {
  void render(){
   boolean reopen=settings!=null&&settings.isShowing();
   if(autoDialog!=null)autoDialog.dismiss();
+  localMac.card=localMac.summary=null;
   if(settings!=null){settings.dismiss();settings=null;}
   WindowManager.LayoutParams params=getWindow().getAttributes();
   params.layoutInDisplayCutoutMode=receive?0:(Build.VERSION.SDK_INT>=30?3:1);
@@ -312,7 +369,7 @@ public class Main extends Activity {
    add(card,receiverStatus,-1,-2,0);gap(card,16);
    String usbHelp="用可传数据的线连接两台安卓设备。开启触控板端的 OTG，接收端保持解锁，必要时选择文件传输。\n\n在触控板端选择本机并授权。USB 由系统接收，无需在本页开启服务。";
    TextView how=label(mode==USB?usbHelp:mode==WIFI?
-    "首次连接请点「开始接收」，再用触控板搜索本机并核对配对码。可在齿轮菜单中设置自动连接。":
+    "手机选择「触控板 → Wi-Fi Direct」搜索本机。首次连接请核对两端配对码。":
     "在另一台设备选择「触控板」并连接本机。然后在这里选择那台设备，可在后台维持低延迟连接。",14,muted);
    how.setSingleLine(false);how.setGravity(Gravity.START);how.setLineSpacing(dp(3),1);
    if(mode==WIFI){
@@ -328,6 +385,13 @@ public class Main extends Activity {
    add(tools,runCheck,0,-1,1);add(card,tools,-1,48,0);gap(card,16);
    add(card,how,-1,-2,0);
    if(mode==WIFI){
+    LinearLayout links=row(false);
+    TextView guideButton=label("设置向导  ›",14,mint);guideButton.setBackground(box(bg,18));
+    guideButton.setOnClickListener(v->guide.open(SetupGuide.BASIC));
+    add(links,guideButton,0,-1,1);gap(links,8);
+    localMac.card=label("",14,muted);localMac.card.setBackground(box(bg,18));
+    localMac.card.setOnClickListener(v->localMac.menu());gap(card,12);
+    add(links,localMac.card,0,-1,1.68f);add(card,links,-1,46,0);localMac.refresh();
     demo=new CursorService.Pointer(this);demo.setBackground(box(bg,20));demo.setVisibility(View.GONE);
     gap(card,6);add(card,demo,-1,122,0);
    }
@@ -340,7 +404,7 @@ public class Main extends Activity {
   screen.addView(surface,-1,-1);surface.setBackgroundColor(bg);
   pad=new Pad();add(surface,pad,-1,0,1);
   link=label("",14,bg);link.setMaxWidth(dp(165));link.setPadding(dp(16),0,dp(16),0);
-  link.setEllipsize(android.text.TextUtils.TruncateAt.END);link.setOnClickListener(v->startTransport());
+  link.setEllipsize(android.text.TextUtils.TruncateAt.END);link.setOnClickListener(v->connectionTapped());
   link.setMaxWidth(dp(240));add(connection,link,0,42,1);state(status);
   TextView test=label("测试指针",13,mint);test.setOnClickListener(v->testPointer());
   add(connection,test,76,-1,0);gap(controls,6);add(controls,connection,-1,44,0);
@@ -379,9 +443,11 @@ public class Main extends Activity {
   TextView help=label("帮助",14,mint);help.setOnClickListener(v->help());add(bar,help,50,-1,0);
   add(root,bar,-1,48,0);
   if(mode==WIFI){
+   gestureOption(root,"Mac 远控","平板也需开启，仅用于 OPPO 远程桌面","wifiMac");
    gestureOption(root,"三指手势","上滑松手回桌面，停住 0.4 秒看最近任务","threeFinger");
    gestureOption(root,"四指手势","右滑到上一个应用，左滑到下一个","fourFinger");
   }
+  if(mode==BT)gestureOption(root,"Mac 远控","三指拖拽，四指上滑打开调度中心","macRemote");
   boolean split=cfg.screenWidthDp>=650&&cfg.screenHeightDp<540;
   LinearLayout shell=row(!split);
   LinearLayout options=split?row(true):root;
@@ -417,13 +483,13 @@ public class Main extends Activity {
  }
  void help(){
   if(mode!=BT){
-   new AlertDialog.Builder(this).setTitle(modesList[mode]).setMessage(mode==USB?
+   new GlideDialog(this,modesList[mode]).message(mode==USB?
     "仅支持 AOA 2.0 HID 兼容的安卓接收设备。线缆直连时触控板端必须是 USB 主机。若找不到设备，尝试开启 OTG、更换数据线或使用 OTG 转接头。\n\n无需电脑、网络或 USB 调试。":
-    "两端选 Wi-Fi Direct。接收端先开启手势服务并点「开始接收」。在这里点「搜索接收端」，在对方屏幕上确认系统邀请。首次连接请核对配对码。\n\n右键对应系统返回。打开「三指手势」后，三指上滑松手回到桌面，上滑后停住约 0.4 秒打开最近任务。打开「四指手势」后，四指右滑切到上一个应用，左滑切到下一个。平板需支持底部横滑切换应用。锁屏会断开连接。")
-    .setPositiveButton("知道了",null).show();return;
+    "两端选 Wi-Fi Direct。接收端先开启手势服务并点「开始接收」。在这里点「搜索接收端」，在对方屏幕上确认系统邀请。首次连接请核对配对码。\n\n远控 Mac 时，请在平板开启「Mac 远控」并按引导完成本机无线调试配对。两端记住设备并允许控制后，在手机开启同名开关。进入 OPPO 远程桌面后可单指移动，双指滚动，三指拖拽，四指上滑打开调度中心。退出时关闭开关即可恢复安卓手势。\n\n右键对应系统返回。打开「三指手势」后，三指上滑松手回到桌面，上滑后停住约 0.4 秒打开最近任务。打开「四指手势」后，四指右滑切到上一个应用，左滑切到下一个。平板需支持底部横滑切换应用。锁屏会断开连接。")
+    .positive("知道了",null).open();return;
   }
-  new AlertDialog.Builder(this).setTitle("使用轻触 Glide").setMessage(
-   "点右上角齿轮，在设置里点「连接设备」→ 添加新设备。在电脑或平板的蓝牙设置里搜索本手机，核对配对码后确认。已配对的设备可在列表中选择。\n\n单指滑动移动指针，轻点左击，双指轻点右击。双指上下滑动滚动页面。长按后移动可拖拽，也可以按住左键再滑动。\n\n使用时请保持本页在前台，屏幕会常亮。需要手机支持蓝牙 HID 设备模式，对方支持蓝牙鼠标。").setPositiveButton("知道了",null).show();
+  new GlideDialog(this,"使用轻触 Glide").message(
+   "点右上角齿轮，在设置里点「连接设备」→ 添加新设备。在电脑或平板的蓝牙设置里搜索本手机，核对配对码后确认。已配对的设备可在列表中选择。\n\n单指滑动移动指针，轻点左击，双指轻点右击。双指上下滑动滚动页面。长按后移动可拖拽，也可以按住左键再滑动。\n\nMac 远控（蓝牙）\n仅在平板已远控 Mac 时开启。双指横向或纵向滑动滚动页面，三指拖拽，四指上滑打开调度中心，左右滑动切换桌面，四指张开显示或还原桌面。\n\n这些手势发送滚轮和键盘快捷键。请在平板 Glide 蓝牙接收端选择手机，开启低延迟连接。旧配对如未识别触控板，请重新配对。使用时请让触控板保持前台。").positive("知道了",null).open();
  }
  boolean allowed(){return Build.VERSION.SDK_INT<31||(checkSelfPermission(BLUETOOTH_CONNECT)==0&&checkSelfPermission(BLUETOOTH_ADVERTISE)==0);}
  boolean menuRequested;
@@ -432,37 +498,43 @@ public class Main extends Activity {
   if(!allowed()){requestPermissions(new String[]{BLUETOOTH_CONNECT,BLUETOOTH_ADVERTISE},1);return;}
   if(!bt.isEnabled()){try{startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),2);}catch(Exception e){note("请在系统设置中开启蓝牙");}return;}
   if(!ready){menuRequested=true;init();return;}
-  if(host!=null){
-   new AlertDialog.Builder(this).setTitle(name(host)).setMessage("已作为蓝牙鼠标连接").setPositiveButton("断开连接",(d,i)->{release();if(host!=null&&hid!=null)hid.disconnect(host);}).setNegativeButton("返回",null).show();return;
-  }
-  ArrayList<BluetoothDevice> devices=new ArrayList<>(bt.getBondedDevices());
-  ArrayList<String> names=new ArrayList<>();names.add("＋  添加新设备");
-  for(BluetoothDevice device:devices)names.add(name(device));
-  new AlertDialog.Builder(this).setTitle("连接到设备").setItems(names.toArray(new String[0]),(d,i)->{
-   if(i==0){
-    pairing=true;timer.postDelayed(()->pairing=false,130000);note("请在另一台设备的蓝牙设置中搜索 "+bt.getName());
-    try{startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_DISCOVERABLE).putExtra(BluetoothAdapter.EXTRA_DISCOVERABLE_DURATION,120),3);}
-    catch(Exception e){note("请打开系统蓝牙页面进行配对");}
-   }else connect(devices.get(i-1));
-  }).setNegativeButton("取消",null).show();
+  if(host==null&&pending==null)bluetoothDevices(false);
+ }
+ // Only a tap on an already connected device may offer to disconnect it.
+ void connectionTapped(){
+  if(mode!=BT||receive||host==null||!ready){startTransport();return;}
+  BluetoothDevice device=host;
+  new GlideDialog(this,"蓝牙已连接").message(name(device)).negative("返回",null)
+    .danger("断开连接",(d,i)->{
+     if(device.equals(host)&&hid!=null){btAuto.pause();resumeTarget=null;release();hid.disconnect(device);}
+    }).open();
  }
  public void onRequestPermissionsResult(int code,String[] p,int[] r){
   super.onRequestPermissionsResult(code,p,r);
+  if(code==SetupGuide.NEARBY_REQUEST){guide.update();return;}
   if(code==8){if(mode==WIFI&&checkSelfPermission(Build.VERSION.SDK_INT>=33?NEARBY_WIFI_DEVICES:ACCESS_FINE_LOCATION)==0)beginTransport(previewAfterPermission);else note("请允许 Wi-Fi 直连所需权限");return;}
   if(mode!=BT)return;
+  if(code==6){if(btAuto.permitted())autoMenu();else note("请允许访问附近设备");return;}
   if(code==4){if(receive&&r.length>0&&r[0]==0)receiverMenu();else note("请允许访问附近设备");return;}
   if(allowed())connectMenu();else note("请在应用设置里允许访问附近设备");
  }
  protected void onActivityResult(int code,int result,Intent data){
   super.onActivityResult(code,result,data);
   if(mode!=BT)return;
+  if(code==7){if(result==RESULT_OK)autoMenu();return;}
   if(receive){if(code==5&&result==RESULT_OK)receiverMenu();return;}
   if(code==2&&result==RESULT_OK)connectMenu();
-  if(code==3&&result>0&&host==null)state("等待配对…");
+  if(code==3){
+   if(result<=0)pairing=false;
+   else if(host==null)state("等待配对…");
+   timer.postDelayed(restore,250);
+  }
  }
  final BroadcastReceiver events=new BroadcastReceiver(){
   public void onReceive(Context c,Intent i){
-   if(mode!=BT||receive||!allowed())return;
+   if(mode!=BT||!btAuto.permitted())return;
+   if(BluetoothAdapter.ACTION_STATE_CHANGED.equals(i.getAction())&&bt.isEnabled())btAuto.schedule(900);
+   if(receive)return;
    if(BluetoothAdapter.ACTION_STATE_CHANGED.equals(i.getAction())){
     if(bt.isEnabled())init();else clear();
    }else if(i.getIntExtra(BluetoothDevice.EXTRA_BOND_STATE,0)==BluetoothDevice.BOND_BONDED&&host==null&&pairing){
@@ -474,20 +546,22 @@ public class Main extends Activity {
  boolean pairing;
  int retries;
  BluetoothDevice resumeTarget;
- final Runnable restore=()->{if(visible&&hasWindowFocus()&&!isDestroyed())init();};
+ final Runnable restore=()->{if(visible&&(hasWindowFocus()||settings!=null&&settings.isShowing())&&!isDestroyed())init();};
  public void onWindowFocusChanged(boolean focused){
   super.onWindowFocusChanged(focused);
+  if(!focused)gestureStartup.interrupt();
   if(focused&&awaitingService){
    awaitingService=false;
    timer.postDelayed(()->{
     if(!visible||isDestroyed()||!receive||mode!=WIFI||active())return;
     if(canControl()&&autoTarget()!=null){scheduleAuto();return;}
-    if(canControl())new AlertDialog.Builder(this).setTitle("已开启 Wi-Fi 触控").setMessage("现在可以开始接收连接。请在触控板端搜索本机。首次连接请核对配对码。")
-      .setPositiveButton("开始接收",(dlg,k)->startTransport()).setNegativeButton("稍后",null).show();
+    if(canControl())new GlideDialog(this,"已开启 Wi-Fi 触控").message("现在可以开始接收连接。请在触控板端搜索本机。首次连接请核对配对码。")
+      .negative("稍后",null).positive("开始接收",(dlg,k)->startTransport()).open();
     else transportState("尚未开启手势服务，仅可预览");
    },650);
   }
   if(focused){
+   wirelessStartup.focused();gestureStartup.focused();
    if(mode!=BT)updateTransport();
    if(receive&&mode==WIFI)timer.postDelayed(()->{if(receive&&mode==WIFI&&visible&&!isDestroyed())updateTransport();},850);
    immersive();timer.removeCallbacks(restore);timer.postDelayed(restore,200);
@@ -525,18 +599,26 @@ public class Main extends Activity {
   }catch(Exception ex){android.util.Log.w("GlideHID","Link unavailable");}
  }
  protected void onStart(){
-  super.onStart();visible=true;retries=0;scheduleAuto();
+  super.onStart();visible=true;retries=0;wirelessStartup.arm();gestureStartup.arm();scheduleAuto();localMac.foreground();
   if(receive)timer.post(refresh);else syncLink();
   if(check!=null&&check.isShowing()&&CursorService.running!=null)CursorService.running.testMode(true);
  }
+ @Override protected void onResume(){
+  super.onResume();
+  if(guide.showing())guide.update();
+ }
+ @Override protected void onPause(){phoneSetup.pause();super.onPause();}
  protected void onStop(){
-  visible=false;timer.removeCallbacks(refresh);timer.removeCallbacks(autoStart);
+  recoverySetup.leave();
+  wirelessStartup.cancel();gestureStartup.cancel();
+  if(!receive)remotePad.reset();
+  visible=false;menuRequested=false;timer.removeCallbacks(btAuto);timer.removeCallbacks(refresh);timer.removeCallbacks(autoStart);
   if(direct!=null&&direct.target!=null&&!direct.connected)endTransport("已暂停自动连接");
   if(check!=null&&CursorService.running!=null)CursorService.running.testMode(false);
   if(!receive){syncLink();release();if(mode==WIFI&&linked())endTransport("触控板已退至后台");}
   super.onStop();
  }
- protected void onDestroy(){if(autoDialog!=null)autoDialog.dismiss();if(check!=null)check.dismiss();if(active())endTransport("");if(settings!=null)settings.dismiss();unregisterReceiver(events);timer.removeCallbacksAndMessages(null);if(!receive)clear();super.onDestroy();}
+ protected void onDestroy(){phoneSetup.leave();localMac.stop();for(GlideDialog d:new ArrayList<>(dialogs))d.dismiss();if(autoDialog!=null)autoDialog.dismiss();if(check!=null)check.dismiss();if(active())endTransport("");if(settings!=null)settings.dismiss();unregisterReceiver(events);timer.removeCallbacksAndMessages(null);if(!receive)clear();super.onDestroy();}
  void clear(){
   if(receive)return;
   if(hid!=null){try{if(ready)hid.unregisterApp();bt.closeProfileProxy(HID_DEVICE,hid);}catch(Exception ignored){}}
@@ -544,7 +626,7 @@ public class Main extends Activity {
  }
  void failed(){
   menuRequested=false;clear();state("重新连接");
-  if(visible)new AlertDialog.Builder(this).setTitle("蓝牙鼠标模式不可用").setMessage("请关闭其他模拟蓝牙键鼠的应用，再重启蓝牙重试。部分手机系统未开放 HID 设备模式。").setPositiveButton("知道了",null).show();
+  if(visible)new GlideDialog(this,"蓝牙鼠标模式不可用").message("请关闭其他模拟蓝牙键鼠的应用，再重启蓝牙重试。部分手机系统未开放 HID 设备模式。").positive("知道了",null).open();
  }
  void init(){
   if(mode!=BT||receive||bt==null||!allowed()||!bt.isEnabled()||opening||registering||ready)return;
@@ -562,23 +644,21 @@ public class Main extends Activity {
  }
  void register(){
   registering=true;
-  // Mouse report ID 2, three buttons, padding, signed relative X/Y and wheel.
-  String hex="05010902a10185020901a1000509190129031500250195037501810295017505810105010930093109381581257f750895038106c0c0";
-  byte[] desc=new byte[hex.length()/2];
-  for(int i=0;i<desc.length;i++)desc[i]=(byte)Integer.parseInt(hex.substring(i*2,i*2+2),16);
+  // Keep report IDs stable when the switch changes. Hosts cache the descriptor at pairing.
+  byte[] desc=MacHid.descriptor();
   BluetoothHidDeviceAppQosSettings out=new BluetoothHidDeviceAppQosSettings(
     BluetoothHidDeviceAppQosSettings.SERVICE_BEST_EFFORT,800,9,0,8000,BluetoothHidDeviceAppQosSettings.MAX);
-  if(!hid.registerApp(new BluetoothHidDeviceAppSdpSettings("Glide","Bluetooth Mouse","Glide",BluetoothHidDevice.SUBCLASS1_MOUSE,desc),null,out,getMainExecutor(),callback))failed();
+  if(!hid.registerApp(new BluetoothHidDeviceAppSdpSettings("Glide","Keyboard and Mouse","Glide",BluetoothHidDevice.SUBCLASS1_COMBO,desc),null,out,getMainExecutor(),callback))failed();
  }
  void connect(BluetoothDevice d){
-  if(receive||!ready||host!=null)return;
+  if(receive||!ready||host!=null||pending!=null)return;
   pending=d;state("连接中…");
   if(!hid.connect(d)){connectionFailed(d);return;}
   timer.postDelayed(()->connectionFailed(d),12000);
  }
  void connectionFailed(BluetoothDevice d){
   if(!d.equals(pending)||host!=null)return;
-  pending=null;state("重新连接");note("连接失败，请检查对方是否支持蓝牙鼠标，或重新配对");
+  pending=null;state("重新连接");btAuto.failed(d);
  }
  final BluetoothHidDevice.Callback callback=new BluetoothHidDevice.Callback(){
   public void onAppStatusChanged(BluetoothDevice d,boolean ok){
@@ -587,6 +667,7 @@ public class Main extends Activity {
    boolean requested=registering;
    registering=false;ready=ok;
    if(!ok){
+    remotePad.reset();releaseKey();
     if(host!=null)resumeTarget=host;
     host=pending=null;boot=false;state("连接设备");stats();
     if(visible&&hasWindowFocus()&&retries++<2)timer.postDelayed(restore,750);
@@ -597,21 +678,22 @@ public class Main extends Activity {
    for(BluetoothDevice device:hid.getConnectedDevices())host=device;
    state("连接设备");stats();
    BluetoothDevice previous=resumeTarget;resumeTarget=null;
-   if(menuRequested){menuRequested=false;connectMenu();}
+   if(menuRequested){menuRequested=false;if(visible&&host==null)connectMenu();}
+   else if(btAuto.selected()!=null)btAuto.schedule(350);
    else if(host==null&&previous!=null&&bt.getBondedDevices().contains(previous))connect(previous);
   }
   public void onConnectionStateChanged(BluetoothDevice d,int s){
    if(hid==null)return;
    android.util.Log.i("GlideHID","connection="+s);
-   if(s==STATE_CONNECTED){sent=failedReports=gestures=0;host=d;pending=null;pairing=false;state("");send(0,0,0);stats();prefs.edit().putString("lastDevice",d.getAddress()).apply();}
+   if(s==STATE_CONNECTED){menuRequested=false;btAuto.attempt=null;sent=failedReports=gestures=0;host=d;pending=null;pairing=false;state("");send(0,0,0);stats();prefs.edit().putString("lastDevice",d.getAddress()).apply();}
    if(s==STATE_DISCONNECTED){
-    if(d.equals(host)){host=null;boot=false;state("连接设备");stats();}
+    if(d.equals(host)){remotePad.reset();releaseKey();host=null;boot=false;state("连接设备");stats();btAuto.schedule(1800);}
     connectionFailed(d);
    }
   }
   public void onSetProtocol(BluetoothDevice d,byte p){boot=p==BluetoothHidDevice.PROTOCOL_BOOT_MODE;stats();}
   public void onGetReport(BluetoothDevice d,byte type,byte id,int size){
-   if(hid!=null&&type==BluetoothHidDevice.REPORT_TYPE_INPUT)hid.replyReport(d,type,id,new byte[boot?3:4]);
+   if(hid!=null&&type==BluetoothHidDevice.REPORT_TYPE_INPUT)hid.replyReport(d,type,id,new byte[id==1?8:id==3?14:boot?3:5]);
   }
  };
  LinearLayout keyStrip;
@@ -638,7 +720,10 @@ public class Main extends Activity {
  Switch toggle(LinearLayout layout,String caption,String key,boolean def){
   Switch sw=styledSwitch(caption,prefs.getBoolean(key,def));
   sw.setOnCheckedChangeListener((b,on)->{
+   boolean remote=key.equals("macRemote")||key.equals("wifiMac");
+   if(remote)release();
    prefs.edit().putBoolean(key,on).apply();
+   if(remote)stats();
    if(key.equals("awake"))applyWake();
    if(key.equals("showButtons")&&keyStrip!=null){
     if(!receive)release();
@@ -659,7 +744,7 @@ public class Main extends Activity {
   sw.setMinHeight(dp(44));
  }
  void addOptions(LinearLayout layout){
-  if(mode==WIFI){
+  if(mode==WIFI||mode==BT){
    LinearLayout line=row(false);line.setBackground(box(panel,16));line.setPadding(dp(12),0,dp(12),0);
    add(line,label("自动连接",14,white),-2,-1,0);gap(line,10);
    autoButton=label("",13,mint);autoButton.setGravity(Gravity.END|Gravity.CENTER_VERTICAL);
@@ -667,6 +752,8 @@ public class Main extends Activity {
    add(line,autoButton,0,-1,1);gap(line,8);add(line,label("›",20,muted),-2,-1,0);
    line.setOnClickListener(v->autoMenu());add(layout,line,-1,42,0);refreshAuto();
   }
+  if(mode==WIFI&&receive){localMac.row(layout);gestureStartup.row(layout);}
+  if(mode==WIFI&&!receive)phoneSetup.row(layout);
   toggle(layout,"前台屏幕常亮","awake",true);
   if(receive)return;
   toggle(layout,"多指触控时防截屏","protectMultitouch",true);
@@ -692,6 +779,7 @@ public class Main extends Activity {
   }
   paint.run();add(layout,levelsRow,-1,43,0);
  }
+ final BluetoothAuto btAuto=new BluetoothAuto(this);
  TextView autoButton;
  SharedPreferences savedPeers(){return receive?trustedPads:trustedReceivers;}
  String targetKey(){return receive?"autoPad":"autoReceiver";}
@@ -711,26 +799,38 @@ public class Main extends Activity {
   if(d.peerName!=null&&!d.peerName.isEmpty())edit.putString("wifiName."+id,d.peerName);
   // An explicit choice of manual mode or another peer always wins.
   if(!prefs.contains(targetKey()))edit.putString(targetKey(),id);
-  edit.apply();refreshAuto();
+  edit.apply();gestureStartup.checkTarget();refreshAuto();
  }
  void refreshAuto(){
   if(autoButton==null)return;
+  if(mode==BT){
+   String address=btAuto.selected();
+   autoButton.setText(address==null?"关闭":btAuto.name(address));return;
+  }
   String id=autoTarget();
   autoButton.setText(id==null?"关闭":peerName(id).isEmpty()?peerLabel(id):peerName(id));
  }
  final Runnable autoStart=()->{
-  if(!visible||mode!=WIFI||active()||awaitingService||isFinishing()||isDestroyed())return;
+  if(!visible||mode!=WIFI||active()||awaitingService||isFinishing()||isDestroyed()
+     ||recoverySetup.showing()||phoneSetup.showing()||localMac.dialog!=null)return;
+  if(guide.showing()){guide.deferAuto();return;}
   String id=autoTarget();
   if(id==null||getSystemService(KeyguardManager.class).isDeviceLocked())return;
   boolean preview=receive&&PadTrust.PREVIEW.equals(trustedPads.getString(id,""));
+  if(!preview&&gestureStartup.binding()){
+   if(!gestureStartup.restoring()&&!transportMessage.startsWith("正在等待系统"))transportState("正在等待系统连接 Glide 手势服务…");
+   awaitGestureBinding();return;
+  }
   beginTransport(preview,id);
  };
+ void awaitGestureBinding(){timer.postDelayed(autoStart,180);}
  void scheduleAuto(){
+  btAuto.start();
   timer.removeCallbacks(autoStart);
   if(visible&&mode==WIFI&&!active()&&autoTarget()!=null)timer.postDelayed(autoStart,800);
  }
  void selectTarget(String id){
-  prefs.edit().putString(targetKey(),id).apply();refreshAuto();
+  prefs.edit().putString(targetKey(),id).apply();gestureStartup.checkTarget();refreshAuto();
   if(direct!=null&&!direct.connected&&direct.target!=null&&!direct.target.equals(id))endTransport("");
   if(!id.isEmpty()){
    if(direct!=null&&(!direct.connected||!id.equals(direct.peerId)))endTransport("");
@@ -739,18 +839,27 @@ public class Main extends Activity {
  }
  AutoConnectDialog autoDialog;
  void autoMenu(){
+  if(mode==BT){
+   if(bt==null){note("本机没有蓝牙适配器");return;}
+   if(!btAuto.permitted()){
+    requestPermissions(receive?new String[]{BLUETOOTH_CONNECT}:new String[]{BLUETOOTH_CONNECT,BLUETOOTH_ADVERTISE},6);return;
+   }
+   if(!bt.isEnabled()){startActivityForResult(new Intent(BluetoothAdapter.ACTION_REQUEST_ENABLE),7);return;}
+   if(!receive)init();
+  }
   Dialog parent=settings;
-  parent.dismiss();
+  if(parent!=null)parent.dismiss();
   autoDialog=new AutoConnectDialog(this);
   autoDialog.setOnDismissListener(d->{
    autoDialog=null;
-   if(visible&&!isFinishing()&&!isDestroyed()&&settings==parent)parent.show();
+   if(visible&&!isFinishing()&&!isDestroyed()&&parent!=null&&settings==parent)parent.show();
   });
   autoDialog.show();
  }
  void forgetPeer(String id){
   if(id.equals(autoTarget()))selectTarget("");
   savedPeers().edit().remove(id).apply();
+  gestureStartup.checkTarget();
   if(!trustedPads.contains(id)&&!trustedReceivers.contains(id))prefs.edit().remove("wifiName."+id).apply();
   if(direct!=null&&id.equals(direct.peerId))endTransport("已忘记设备");
   refreshAuto();note("已忘记设备");
@@ -758,14 +867,18 @@ public class Main extends Activity {
  void receiverSettings(){
   LinearLayout body=row(true);body.setPadding(dp(20),dp(14),dp(20),dp(20));
   TextView title=label("接收端设置",20,white);title.setGravity(Gravity.START|Gravity.CENTER_VERTICAL);
-  add(body,title,-1,48,0);gap(body,6);addOptions(body);gap(body,12);
+  LinearLayout header=row(false);add(header,title,0,-1,1);
+  if(mode==WIFI){
+   TextView help=label("设置向导  ›",14,mint);
+   help.setOnClickListener(v->guide.open(SetupGuide.BASIC));add(header,help,86,-1,0);
+  }
+  add(body,header,-1,48,0);gap(body,6);addOptions(body);gap(body,12);
   TextView done=label("完成",15,bg);done.setBackground(box(mint,22));
   done.setOnClickListener(v->settings.dismiss());add(body,done,-1,46,0);
   settings=new Dialog(this);settings.requestWindowFeature(Window.FEATURE_NO_TITLE);
   ScrollView sheet=new ScrollView(this);sheet.addView(body,-1,-2);
   settings.setContentView(sheet);settings.setCanceledOnTouchOutside(true);
-  Window win=settings.getWindow();win.setBackgroundDrawable(box(bg,26));
-  win.setLayout(Math.min(dp(396),dp(getResources().getConfiguration().screenWidthDp-28)),WRAP_CONTENT);
+  GlideDialog.style(this,settings);
   settings.show();applyWake();
  }
  void feedback(boolean tick){
@@ -791,7 +904,31 @@ public class Main extends Activity {
   long now=SystemClock.uptimeMillis();
   if(prefs.getBoolean("wheelHaptic",false)&&now-lastTick>=65){lastTick=now;feedback(true);}
  }
- void release(){pad.cancel();held=drag=pulse=0;send(0,0,0);}
+ boolean macRemote(){
+  return mode==BT?!receive&&prefs.getBoolean("macRemote",false):wifiMac()&&direct!=null&&direct.macReady();
+ }
+ BluetoothDevice keyHost;
+ final Runnable keyUp=this::releaseKey;
+ void releaseKey(){
+  timer.removeCallbacks(keyUp);
+  BluetoothDevice target=keyHost;keyHost=null;
+  if(target!=null&&target.equals(host)&&hid!=null&&ready){
+   try{if(!hid.sendReport(target,1,new byte[8]))failedReports++;}
+   catch(SecurityException ignored){}
+  }
+ }
+ void shortcut(int code){
+  if(code==0||!macRemote()||host==null||!visible||!ready||hid==null||boot)return;
+  releaseKey();
+  byte ctrl=(byte)(code==MacGesture.F11?0:1);
+  try{
+   if(hid.sendReport(host,1,new byte[]{ctrl,0,(byte)code,0,0,0,0,0})){
+    keyHost=host;timer.postDelayed(keyUp,85);buzz();
+   }else failedReports++;
+  }catch(SecurityException ignored){}
+ }
+ final RemotePad remotePad=new RemotePad(this);
+ void release(){remotePad.reset();releaseKey();pad.cancel();held=drag=pulse=0;send(0,0,0);}
  void wifi(int type,int x,int y){
   if(mode==WIFI&&!receive&&linked()&&!direct.frames.wifi(type,x,y))
    endTransport("传输积压，已断开，请重新连接");
@@ -799,6 +936,10 @@ public class Main extends Activity {
  void send(int x,int y,int wheel){
   byte buttons=(byte)(held|drag|pulse);
   if(mode==WIFI){
+   if(wifiMac()){
+    if(linked()&&direct.macReady())remotePad.buttons(buttons);
+    return;
+   }
    wifi(buttons,Math.round(x*1.45f*Frames.UNIT),Math.round(y*1.45f*Frames.UNIT));
    return;
   }
@@ -811,7 +952,7 @@ public class Main extends Activity {
   try{
    do{
     int a=Math.max(-127,Math.min(127,x)),b=Math.max(-127,Math.min(127,y));
-    byte[] data={buttons,(byte)a,(byte)b,(byte)Math.max(-127,Math.min(127,wheel))};
+    byte[] data={buttons,(byte)a,(byte)b,(byte)Math.max(-127,Math.min(127,wheel)),0};
     if(!hid.sendReport(host,2,boot?Arrays.copyOf(data,3):data)){failedReports++;stats();break;}
     if((x!=0||y!=0||wheel!=0||buttons!=0)&&++sent%30==0)stats();
     x-=a;y-=b;wheel=0;
@@ -948,6 +1089,22 @@ public class Main extends Activity {
   }
   public boolean onTouchEvent(MotionEvent e){
    int a=e.getActionMasked(),n=e.getPointerCount();
+   if(wifiMac()&&!macRemote()){
+    if(a==MotionEvent.ACTION_DOWN)note(linked()?"请在平板开启 Mac 远控，记住手机并允许控制":"请先连接平板");
+    return true;
+   }
+   if(macRemote()&&(mode==WIFI||!boot)&&linked()){
+    remotePad.touch(e);
+    if(a==MotionEvent.ACTION_CANCEL||a==MotionEvent.ACTION_UP){cancel();gestures++;stats();}
+    else{
+     updateTouches(e);
+     if(n>1&&!protectedTouch&&prefs.getBoolean("protectMultitouch",true)){
+      protectedTouch=true;timer.removeCallbacks(allowCapture);getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
+     }
+     invalidate();
+    }
+    return true;
+   }
    if(a==MotionEvent.ACTION_DOWN){
     navigated=false;stopNav();finishPan();firstId=e.getPointerId(0);
     sx=x=e.getX();sy=y=e.getY();rx=ry=scroll=0;start=e.getEventTime();max=1;moved=false;
@@ -955,8 +1112,9 @@ public class Main extends Activity {
    }else if(count==0)return true;
    if(mode==WIFI&&(a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_POINTER_UP||a==MotionEvent.ACTION_UP))
     wifiSamples(e);
-   if(a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_POINTER_UP)
+   if(a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_POINTER_UP){
     trackNav(e,a==MotionEvent.ACTION_POINTER_UP);
+   }
    if(a==MotionEvent.ACTION_POINTER_UP)finishPan();
    if(a==MotionEvent.ACTION_UP||a==MotionEvent.ACTION_CANCEL){
     gestures++;cancel();stats();

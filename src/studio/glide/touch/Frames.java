@@ -4,6 +4,9 @@ import java.util.concurrent.ArrayBlockingQueue;
 
 final class Frames {
  static final int HEARTBEAT=0x7fffffff;
+ // Optional v7 extension. Only the receiver may send MAC_READY, in place of
+ // a heartbeat echo, and only to a pad that advertised support over TLS.
+ static final int MAC_READY=0x7ffffffe,MAC_PAD=64,MAC_KEY=80;
  static final String MOUSE="05010902a1010901a1000509190129031500250195037501810295017505810105010930093109381581257f750895038106c0c0";
  static byte[] descriptor(){
   byte[] bytes=new byte[MOUSE.length()/2];
@@ -31,7 +34,23 @@ final class Frames {
    frame==(PAN_END<<24) || frame==(HOME<<24) || frame==(RECENTS<<24) ||
    frame==(PREVIOUS<<24) || frame==(NEXT<<24);
  }
+ // Absolute touchpad coordinates are relative to (2400,1600). The low
+ // two bits of the report type are the contact count, the next two select
+ // no button, left or right. Never accept raw keyboard or HID reports.
+ static boolean validMac(int frame){
+  int type=frame>>>24,x=dx(frame),y=dy(frame);
+  if(type==MAC_KEY)return y==0&&(x==MacGesture.LEFT||x==MacGesture.RIGHT||
+   x==MacGesture.UP||x==MacGesture.F11);
+  return type>=MAC_PAD&&type<=MAC_PAD+10&&(type&3)<=2&&
+   Math.abs(x)<=2000&&Math.abs(y)<=1540;
+ }
  boolean wifi(int type,int x,int y){
+  if(type>=MAC_PAD){
+   // Unlike a mouse displacement a digitizer sample cannot be split.
+   if(type>MAC_KEY||x< -2000||x>2000||y< -1540||y>1540)return false;
+   int frame=type<<24|(x&4095)<<12|(y&4095);
+   return validMac(frame)&&data.offer(frame);
+  }
   int parts=(Math.max(Math.abs(x),Math.abs(y))+2046)/2047;
   if(parts>data.remainingCapacity())return false;
   for(int i=Math.max(1,parts);i>0;i--){

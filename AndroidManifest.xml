@@ -1,4 +1,4 @@
-<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="studio.glide.touch.debug" android:versionCode="20" android:versionName="3.5.1">
+<manifest xmlns:android="http://schemas.android.com/apk/res/android" package="studio.glide.touch.debug" android:versionCode="22" android:versionName="3.6.0">
 <uses-sdk android:minSdkVersion="28" android:targetSdkVersion="35"/>
 <uses-permission android:name="android.permission.BLUETOOTH" android:maxSdkVersion="30"/>
 <uses-permission android:name="android.permission.BLUETOOTH_ADMIN" android:maxSdkVersion="30"/>
@@ -15,12 +15,14 @@
 <uses-permission android:name="android.permission.ACCESS_NETWORK_STATE"/>
 <uses-permission android:name="android.permission.CHANGE_NETWORK_STATE"/>
 <uses-permission android:name="android.permission.WAKE_LOCK"/>
+<!-- Optional, granted separately only on the receiver for first-open recovery. -->
+<uses-permission android:name="android.permission.WRITE_SECURE_SETTINGS"/>
 <uses-permission android:name="android.permission.NEARBY_WIFI_DEVICES" android:usesPermissionFlags="neverForLocation"/>
 <uses-permission android:name="android.permission.ACCESS_COARSE_LOCATION" android:maxSdkVersion="32"/>
 <uses-permission android:name="android.permission.ACCESS_FINE_LOCATION" android:maxSdkVersion="32"/>
 <uses-permission android:name="oplus.permission.settings.LAUNCH_FOR_EXPORT"/>
 <uses-permission android:name="android.permission.VIBRATE"/>
-<application android:theme="@android:style/Theme.Material.NoActionBar" android:label="轻触 Glide" android:icon="@drawable/icon" android:allowBackup="false">
+<application android:extractNativeLibs="true" android:theme="@android:style/Theme.Material.NoActionBar" android:label="轻触 Glide" android:icon="@drawable/icon" android:allowBackup="false">
 <service android:name="studio.glide.touch.Main$Link" android:foregroundServiceType="connectedDevice" android:exported="false"/>
 <service android:name="studio.glide.touch.CursorService" android:label="Glide · Wi-Fi 触控" android:permission="android.permission.BIND_ACCESSIBILITY_SERVICE" android:exported="true">
 <intent-filter><action android:name="android.accessibilityservice.AccessibilityService"/></intent-filter>

@@ -20,6 +20,8 @@ final class Direct {
  volatile String peerId;
  String peerName;
  boolean remember,returning;
+ boolean macOffered;
+ volatile boolean macEnabled;
  final WifiP2pManager manager;
  final Handler main=new Handler(Looper.getMainLooper());
  final Frames frames=new Frames();
@@ -27,15 +29,14 @@ final class Direct {
  volatile boolean approved,connected,closed;
  volatile Socket tcp;
  volatile ServerSocket listener;
- volatile AlertDialog confirm;
+ volatile GlideDialog confirm;
  WifiP2pManager.Channel channel;
  boolean ownsGroup,negotiating,discovery,registered,transportStarted,chosen,preview;
  int tries;
  String selected;
- AlertDialog chooser;
+ GlideDialog chooser;
  WifiManager.WifiLock lock;
  final List<WifiP2pDevice> peers=new ArrayList<>();
- ArrayAdapter<String> names;
  CursorService service;
  Direct(Main activity,boolean previewOnly,String target){
   this.target=target;peersSaved=activity.savedPeers();
@@ -79,10 +80,8 @@ final class Direct {
    a.transportState("正在自动查找 "+a.peerName(target));scan();return;
   }
   a.transportState("正在查找 Wi-Fi Direct 接收端");
-  names=new ArrayAdapter<>(a,android.R.layout.simple_list_item_1);
-  chooser=new AlertDialog.Builder(a).setTitle("寻找接收端…")
-    .setAdapter(names,(dlg,i)->{if(!closed&&i<peers.size())join(peers.get(i));})
-    .setNegativeButton("取消",(dlg,i)->end("已取消搜索")).setOnCancelListener(d->end("已取消搜索")).show();
+  chooser=new GlideDialog(a,"寻找接收端").message("请在另一端开启 Wi-Fi Direct 接收。")
+    .cancelAction(d->end("已取消搜索")).open();
   scan();
  }
  void scan(){
@@ -104,9 +103,13 @@ final class Direct {
     if(match!=null){join(match);return;}
     main.postDelayed(++tries%6==0?this::scan:this::list,850);return;
    }
-   names.clear();
-   for(WifiP2pDevice p:peers)names.add((p.deviceName==null||p.deviceName.isEmpty()?p.deviceAddress:p.deviceName)+(p.isGroupOwner()?"  ·  可加入":""));
-   chooser.setTitle(peers.isEmpty()?"正在搜索，请在另一端开始接收":"选择接收端");
+   String[] names=new String[peers.size()];
+   for(int i=0;i<names.length;i++){
+    WifiP2pDevice p=peers.get(i);
+    names[i]=(p.deviceName==null||p.deviceName.isEmpty()?p.deviceAddress:p.deviceName)+(p.isGroupOwner()?"  ·  可加入":"");
+   }
+   chooser.heading.setText(peers.isEmpty()?"正在搜索…":"选择接收端");
+   chooser.choices(names,-1,(dlg,i)->{if(!closed&&i<peers.size())join(peers.get(i));});
    main.postDelayed(++tries%12==0?this::scan:this::list,1250);
   });
  }
@@ -143,12 +146,40 @@ final class Direct {
  void displayCode(String code){
   main.post(()->{if(!closed&&!connected){
    a.transportState("请核对 "+code);
-   confirm=new AlertDialog.Builder(a).setTitle("在接收端核对配对码").setMessage(code+"\n\n只在两端显示相同配对码时，才在接收端允许连接。")
-     .setNegativeButton("取消",(dlg,i)->end("已取消")).setCancelable(false).show();
+   confirm=new GlideDialog(a,"在接收端核对配对码").code(code).message("只在两端显示相同配对码时，才在接收端允许连接。")
+     .negative("取消",(dlg,i)->end("已取消")).requireDecision().open();
   }});
  }
  boolean readyToReceive(){
   return !closed&&a.direct==this&&a.visible&&!a.getSystemService(KeyguardManager.class).isDeviceLocked();
+ }
+ boolean macReady(){return connected&&!closed&&macEnabled;}
+ // Run all checks on the main thread. Advertising readiness is never a
+ // grant: recheck local consent and the pinned control session on each report.
+ boolean canReceiveMac(){
+  return receiver&&macOffered&&approved&&(returning||remember)&&!preview&&connected&&!closed&&
+   a.direct==this&&service!=null&&service.session==this&&
+   PadTrust.CONTROL.equals(peersSaved.getString(peerId,""))&&
+   a.wifiMacReady()&&!a.getSystemService(KeyguardManager.class).isDeviceLocked();
+ }
+ void updateMac(boolean ready){
+  if(macEnabled==ready)return;
+  macEnabled=ready;
+  if(receiver){if(!ready)a.wifiMacReset();}
+  else{
+   if(!ready)a.remotePad.reset();
+   a.wifiMacChanged();
+  }
+ }
+ int heartbeatReply()throws Exception{
+  if(!macOffered||!(returning||remember)||preview)return Frames.HEARTBEAT;
+  FutureTask<Integer> reply=new FutureTask<>(()->{
+   if(closed||a.direct!=this)return Frames.HEARTBEAT;
+   updateMac(canReceiveMac());
+   return macReady()?Frames.MAC_READY:Frames.HEARTBEAT;
+  });
+  main.post(reply);
+  return reply.get(3,TimeUnit.SECONDS);
  }
  boolean approve(String code,boolean knownAtPad,DataOutputStream out)throws IOException,InterruptedException{
   preview=previewOnly||CursorService.running==null;
@@ -162,16 +193,19 @@ final class Direct {
    CheckBox save=new CheckBox(a);
    save.setText(preview?"记住设备，下次自动连接（仅预览）":"记住设备，下次自动连接并允许控制");
    save.setChecked(true);save.setMinHeight(a.dp(48));
-   FrameLayout options=new FrameLayout(a);
-   options.setPadding(a.dp(20),a.dp(8),a.dp(20),0);options.addView(save);
-   confirm=new AlertDialog.Builder(a).setTitle("配对码是否一致？").setMessage(code+"\n\n"+
-     (preview?"本次仅在 Glide 内预览指针，不执行操作。":"允许后，另一端可以在本机点击、拖拽、滚动、返回、回到桌面、打开最近任务和切换应用。返回 Glide 点「停止 Wi-Fi Direct」或锁屏即可断开。"))
-     .setView(options)
-     .setPositiveButton(preview?"一致，预览":"一致，允许控制",(dlg,i)->{
+   save.setTextColor(a.white);save.setTextSize(14);
+   save.setButtonTintList(android.content.res.ColorStateList.valueOf(a.mint));
+   String control="允许后，另一端可以在本机点击、拖拽、滚动、返回、回到桌面、打开最近任务和切换应用。"+
+     (macOffered?"记住设备后，若在本机启用 Wi-Fi Mac 远控，还可在 OPPO 远程桌面中操作 Mac。":"")+
+     "返回 Glide 点「停止 Wi-Fi Direct」或锁屏即可断开。";
+   confirm=new GlideDialog(a,"配对码是否一致？").code(code).message(
+     preview?"本次仅在 Glide 内预览指针，不执行操作。":control)
+     .extra(save).negative("拒绝",(dlg,i)->end("已拒绝连接"))
+     .positive(preview?"一致，预览":"一致，允许控制",(dlg,i)->{
       if(!readyToReceive()){end("请解锁设备并在前台接收");return;}
       remember=save.isChecked();approved=true;confirmation.countDown();
      })
-     .setNegativeButton("拒绝",(dlg,i)->end("已拒绝连接")).setCancelable(false).show();
+     .requireDecision().open();
   });
   return confirmation.await(90,TimeUnit.SECONDS)&&approved&&!closed;
  }
@@ -238,25 +272,40 @@ final class Direct {
     if(receiver){
      while(!closed){
       int frame=in.readInt();
-      if(frame==Frames.HEARTBEAT){out.writeInt(frame);out.flush();continue;}
-      if(!Frames.validWifi(frame))throw new IOException("invalid frame");
+      if(frame==Frames.HEARTBEAT){out.writeInt(heartbeatReply());out.flush();continue;}
+      boolean mac=Frames.validMac(frame);
+      if(mac){
+       if(!macOffered||!(returning||remember)||preview)throw new IOException("unexpected Mac report");
+       if(!macReady())continue;
+      }else if(!Frames.validWifi(frame))throw new IOException("invalid frame");
       main.post(()->{
        if(closed)return;
-       if(a.visible&&a.check!=null&&a.check.isShowing())a.check.receive(frame);
+       if(mac){
+        if(!macReady())return;
+        if(!canReceiveMac()){updateMac(false);return;}
+        a.wifiMacInput(frame);
+       }else if(a.visible&&a.check!=null&&a.check.isShowing())a.check.receive(frame);
        else if(service!=null)service.input(this,frame);
        else if(preview&&a.visible&&a.demo!=null)a.demo.move(frame);
       });
      }
     }else{
      new Thread(()->{
-      try{while(!closed)if(in.readInt()!=Frames.HEARTBEAT)break;}catch(IOException ignored){}
+      try{
+       while(!closed){
+        int reply=in.readInt();
+        boolean ready=reply==Frames.MAC_READY&&macOffered&&remember;
+        if(!ready&&reply!=Frames.HEARTBEAT)break;
+        main.post(()->{if(!closed&&a.direct==this)updateMac(ready);});
+       }
+      }catch(IOException ignored){}
       if(!closed)disconnected("接收端已断开");
      },"Glide monitor").start();
      long next=0;
      while(!closed){
       Integer v=frames.data.poll(700,TimeUnit.MILLISECONDS);
       if(closed)break;
-      if(v!=null)out.writeInt(v);
+      if(v!=null&&(macReady()||!Frames.validMac(v)))out.writeInt(v);
       long now=SystemClock.elapsedRealtime();
       if(now>=next){out.writeInt(Frames.HEARTBEAT);next=now+800;}
       out.flush();
@@ -281,6 +330,10 @@ final class Direct {
  static void closeSocket(Closeable c){try{if(c!=null)c.close();}catch(Exception ignored){}}
  void close(){
   closed=true;connected=false;confirmation.countDown();
+  if(macEnabled){
+   macEnabled=false;
+   if(receiver)a.wifiMacReset();else a.remotePad.reset();
+  }
   main.removeCallbacksAndMessages(null);
   if(service!=null&&service.session==this)service.hide();
   if(confirm!=null)confirm.dismiss();

@@ -6,7 +6,7 @@
 
 把 Android 手机变成无线或有线触控板。单指移动光标，双指滚动页面，长按拖动文件。手机和平板共用一个 APK，打开右上角齿轮就能切换角色。
 
-**[下载 Glide 3.5.1 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.5.1/Glide-3.5.1.apk)**　·　[版本记录与校验文件](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
+**[下载 Glide 3.6.0 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.6.0/Glide-3.6.0.apk)**　·　[版本记录与校验文件](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
 
 适用于 Android 9 及以上版本。应用内不需要登录账号，触控数据在设备间传输。
 
@@ -16,6 +16,20 @@
 | 横竖屏跟随系统旋转，默认隐藏左右键 | 调节灵敏度，分别开启三指和四指手势 |
 
 ## 更新日志
+
+### [3.6.0](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.6.0)
+
+- 新增[手机辅助授权](#用手机辅助授权)。两端安装同一个 APK，连接同一可信 Wi-Fi，按向导用手机为平板申请重启恢复权限。配对和授权分开确认。支持的设备无需电脑或 Shizuku。
+- 平板「接收端 → Wi-Fi Direct」新增「设置向导」。按需选择「连接手机」「Mac 远控」或「重启恢复」。返回应用后自动检查当前状态，已完成的步骤会跳过。被系统拒绝后仍可手动使用。
+- 首次在平板完成无线调试配对后，可选「仅授权本机 Glide」，尝试为两项重启恢复功能获取系统权限。已经配对的用户可从「Mac 远控 → 重启恢复权限」进入。OPPO Pad Mini 的 ColorOS 17 实测拒绝了本机授权，配对和手动使用不受影响。
+- Wi-Fi Direct 接收端新增「重启后恢复无障碍」，默认关闭。正常重启后，解锁并从桌面打开 Glide，即可尝试恢复之前亲自开启的触控服务。恢复前有 3 秒可取消。
+- 平板的「Mac 远控」新增「重启后开启无线调试」，默认关闭。需要单独授权。在已配对的 Wi-Fi 接收端首次进入前台时尝试一次，系统保留网络确认和授权有效期。
+- Wi-Fi Direct 两端新增「Mac 远控」入口。平板可在 Glide 内完成本机无线调试配对，手机和平板共用同一份 APK，无需 Shizuku。普通 Wi-Fi 模式不要求开启调试。
+- 蓝牙触控板和接收端可分别选择自动连接目标。连接成功后只更新状态，点已连接的设备名称才会打开断开确认窗口。
+- 蓝牙触控板新增默认关闭的「Mac 远控」。手机可模拟外接触控板，平板保持 OPPO 远控全屏。支持单指移动、双指滚动、三指拖拽及四指调度中心和桌面操作。
+- 统一蓝牙设备选择、Wi-Fi 搜索与配对、USB 选择、无障碍引导和帮助弹窗的外观。保留 Android 系统配对和授权提示。
+
+**从 3.5.1 或同签名的 3.6.0 试用版升级**　先断开直连，在手机和平板上覆盖安装同一份 APK。无需卸载。原有配对和设置可保留。平板已获得重启恢复权限时，向导会跳过申请。若系统停用无障碍服务，请在平板重新确认。
 
 ### [3.5.1](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.5.1)
 
@@ -64,6 +78,19 @@
 
 ## 第一次连接
 
+### 跟着设置向导操作
+
+在平板选择「接收端 → Wi-Fi Direct → 设置向导」。右上角齿轮里也有入口。只想控制平板的用户完成第一项即可。
+
+| 想做什么 | 点哪个页面 | 完成方式 |
+|---|---|---|
+| 让手机控制平板 | 连接手机 | 按提示打开所需设置并授权，回到向导点「开始接收」。手机选「触控板 → Wi-Fi Direct → 搜索接收端」。两边的配对码一致时允许控制。 |
+| 用手机操作 OPPO 远程桌面中的 Mac | Mac 远控 | 在平板开启无线调试，按提示分屏配对本机。平板就绪后，在手机打开「Mac 远控」，用平板进入 OPPO 远程桌面。 |
+| 平板重启后继续用 | 重启恢复 | 不想额外授权时选「手动使用」。根据提示补开缺少的服务，配对仍有效时无需重配。 |
+| 想在打开 Glide 时自动恢复 | 重启恢复 | 选「用手机辅助授权」，跟随两端提示。也可在平板本机尝试或使用电脑。授权成功后分别开启需要恢复的项目。 |
+
+手机和安卓平板之间的普通触控无需开启调试。配置 Wi-Fi Mac 远控也可以只用平板完成本机无线调试配对。只有重启后的自动恢复需要额外授权。本机配对和手机辅助授权是两次不同的操作。只将当前弹窗的配对码填入自己设备上对应的 Glide 页面，切勿发给他人。
+
 ### Wi-Fi Direct
 
 1. 在两台设备安装同一个 APK，打开 Wi-Fi 和系统定位开关，按提示允许「附近设备」。无需连接同一路由器。
@@ -88,11 +115,125 @@
 - **撤销信任**　点「自动连接 → 管理 → 忘记」，确认后会断开该设备。下次手动连接需重新核对配对码。清除应用数据或重装后也需重新配对。
 - **暂时断开**　按「停止 Wi-Fi Direct」或「断开连接」。再次打开应用时，仍会按已保存的自动连接设置尝试连接。
 
+#### 重启后恢复无障碍
+
+仅在平板重启后经常丢失「Glide · Wi-Fi 触控」时考虑开启。这个选项和「重启后开启无线调试」相互独立。两者共用平板的 `WRITE_SECURE_SETTINGS` 特殊权限，授权和撤销方法见下文。无障碍恢复本身无需开启 Mac 远控。
+
+1. 在平板的系统设置中亲自开启「Glide · Wi-Fi 触控」。在 Glide 中记住手机、允许控制并将它选为自动连接目标。
+2. 停止 Wi-Fi Direct，在平板的「接收端 → Wi-Fi Direct → 齿轮 → 重启后恢复无障碍」阅读说明，点「同意并开启」。
+3. 正常重启平板后，先解锁，再从桌面打开 Glide，保留在 Wi-Fi Direct 接收页。如果系统仍在连接服务，Glide 会等待。若服务已从系统列表消失，Glide 只在上次正常关机时该服务仍在运行的情况下，尝试把自己的服务加回列表。恢复前可以点接收页上的取消按钮。
+4. 在同一菜单点「关闭恢复」可停用后续恢复。更换、忘记或取消自动连接的手机也会清除这个选项。要停止当前服务，请在系统无障碍设置中关闭。
+
+Glide 只在紧接着的一次开机中尝试一次。手动关闭服务后再重启、强制断电、关机通知丢失、系统拒绝或缺少授权时，可能需要手动开启。若你需要让服务保持关闭，请同时关闭恢复选项。系统的服务列表不会说明是谁移除了服务。
+
 ### 蓝牙 HID
 
 - **第一次配对**　手机打开「齿轮 → 蓝牙 → 连接设备 → 添加新设备」。在电脑或平板的蓝牙设置中搜索手机，核对配对码后确认。
 - **已经配对**　直接从「连接设备」列表选择目标。保持手机 Glide 在前台。
 - **安卓接收端可选**　如果光标间歇性停顿，在平板的 Glide 中点「接收端 → 蓝牙 → 选择触控设备」，选中手机以维持双向连接。结束后停止该连接。
+
+- **蓝牙自动连接**　两端选蓝牙，分别在齿轮菜单的「自动连接」里选中对方，点「完成」。触控板尝试连接已选设备，接收端建立低延迟连接。手动断开后，本次前台会话暂停重试。重新配对后请检查自动连接目标。蓝牙与 Wi-Fi Direct 分开保存。
+
+### 通过 OPPO 平板远控 Mac
+
+手机和平板各装一份相同的轻触 Glide。Glide 负责从手机传递触控输入，平板和 Mac 之间的画面与网络连接仍由 OPPO「远程控制电脑」和 Mac 上的 O+ Connect 提供。两种连接方式的「Mac 远控」开关分别保存，默认关闭。
+
+#### 纯 Wi-Fi Direct
+
+1. 手机选「触控板」，平板选「接收端」，都切到 Wi-Fi Direct。按照上面的步骤在平板授权 Wi-Fi 触控，核对两端配对码，勾选「记住设备」并允许控制。仅预览和仅本次授权无法转发 Mac 手势。
+2. 在平板的接收页或齿轮菜单点「Mac 远控」。平板需 Android 11 或更高版本，支持无线调试、本机 HID 输入和 Wi-Fi Direct 与普通 Wi-Fi 并用。手机需 Android 10 或更高版本。只需在平板设置无线调试。
+3. 在可信 Wi-Fi 下，将 Glide 与系统设置分屏，进入「开发者选项 → 无线调试 → 使用配对码配对设备」。保持系统弹窗打开，在 Glide 填入弹窗显示的配对端口及 6 位码。如果连接端口没有自动找到，请填无线调试主页 IP 地址后的端口。两个端口不同。点「配对并启动」。
+4. 在手机齿轮菜单打开「Mac 远控」。平板显示「已就绪」后进入 OPPO「远程控制电脑」连接 Mac，保持远程桌面全屏。手机停留在 Glide 触控区，无需蓝牙连接，也无需打开 OPPO 虚拟鼠标或触控板。
+
+**再次使用**　两端打开 Glide 并连接。平板会尝试发现本机无线调试端口并启动触控板。在 OPPO Pad Mini 的 ColorOS 17 实测中，重启后保留了配对，但系统关闭了无线调试。未开启下方可选功能且出现「需处理」时，在平板点「Mac 远控 → 打开开发者选项」，手动开启无线调试后返回 Glide。应用会重试。如仍未就绪，可选「重新启动」或手动填写当前连接端口。系统撤销或过期的调试授权需要重新配对。Glide 不在开机时运行，也不更改 USB 调试或系统的授权过期设置。
+
+#### 可选的重启恢复权限
+
+自动恢复无线调试和无障碍共用 [WRITE_SECURE_SETTINGS](https://developer.android.com/reference/android/Manifest.permission#WRITE_SECURE_SETTINGS)。此权限可修改多项安全系统设置，权限范围大于 Glide 的实际需求，普通的应用权限弹窗无法授予。只在你信任此安装包时授权。手动开启两项服务无需此权限。
+
+##### 用手机辅助授权
+
+只在自己管理的设备上操作。两端均需 Android 11 或更高版本，平板使用主用户。两台设备安装同一版 Glide，接入同一可信 Wi-Fi 的私有 IPv4 网段。手机无需启用开发者选项。平板已有权限时直接选要恢复的功能。
+
+| 步骤 | 平板上操作 | 手机上操作 |
+|---|---|---|
+| 1. 准备 | 「接收端 → Wi-Fi Direct → 设置向导 → 重启恢复 → 用手机辅助授权」。若正在直连，按提示暂停。 | 「齿轮 → 触控板 → Wi-Fi Direct → 手机辅助授权」。读完提示，开始设置。 |
+| 2. 填地址 | 点「打开开发者选项」，开启「无线调试 / Wireless debugging」。核对网络后，在主页找到 **IP 地址和端口**。找不到开发者选项时点向导里的帮助。 | 把平板主页的 IPv4 地址和 **连接端口** 分开填，也可在第一栏粘贴整行 `IP:端口`。点「下一步」。 |
+| 3. 临时配对 | 点「使用配对码配对设备 / Pair device with pairing code」，保持弹窗打开。 | 核对 IP，填弹窗中的 **配对端口** 和 **6 位码**，点「仅配对」。两个端口不同。 |
+| 4. 申请 | 保持平板解锁，先保留系统优化默认设置。 | 确认平板地址和应用包名 `studio.glide.touch.debug`，点「仅授权平板 Glide」。请保持此页在前台。 |
+| 5. 清理与核验 | 如临时更改过设置，立即恢复。到「无线调试 → 已配对的设备」，仅忘记 `GlidePhone@setup`。保留 `Glide@localhost`。回到向导点「已清理，检查权限」。 | 看到结果后点「完成」。手机显示请求已发送时，仍需由平板核对权限。 |
+
+**系统拒绝时**　可随时结束并手动使用。在 OPPO Pad Mini 的 ColorOS 17 上，实测默认设置下配对成功但授权被拒。若愿意短暂放宽个人平板的全机限制，可在英文开发者选项的 Autofill 上方临时打开 `Disable system optimization`，保持手机在授权页，点「再申请一次」。可能增加后台耗电。无论成功、失败还是取消，都立即关回该开关，再按第 5 步清理。找不到该项时不要改动其他设置。受管理的设备请联系管理员。
+
+**断开或超时**　手机授权会话最长 5 分钟，离开授权页面会停止等待。已提交给系统的请求仍可能生效。请先按第 5 步检查和清理，再决定是否重新配对。若配对列表为空，请重新进入无线调试页确认，避免使用「撤销所有调试授权」。网络不同、访客网络隔离、VPN 或端口变化都可能影响连接。
+
+**授权完成后**　在平板的「重启恢复」中分别开启需要的项目。首次开启无障碍仍需本人确认。使用 Wi-Fi Mac 远控还需按上文完成平板本机配对。关闭恢复选项或忘记配对不会撤销已授予的权限。
+
+##### 在平板本机尝试授权
+
+1. 按上面的步骤在平板完成本机无线调试配对。进入「接收端 → Wi-Fi Direct → 设置向导 → 重启恢复」，点「尝试在平板上授权」。已有配对无需再次输入配对码。
+2. 暂停 Wi-Fi Direct，在平板本机确认。若未找到连接端口，可手动输入无线调试主页上 IP 地址后的端口。点「仅授权本机 Glide」，等待结果。此入口仅支持 Android 系统主用户。离开页面会停止等待，已交给系统的请求仍可能生效。
+3. 看到「已授予重启恢复权限」后按需开启下面的无线调试恢复选项或上文的「重启后恢复无障碍」。两项默认都关闭。首次开启无障碍仍需在系统设置中确认。
+4. 若系统拒绝，可跳过。配对、触控板就绪和重启恢复授权是三项独立的结果。Glide 不会在后台反复申请。关闭恢复选项或忘记无线调试配对都不会撤销已授予的系统权限。
+
+**重启后开启无线调试**　这项功能默认关闭，仅在平板上使用。
+
+1. 完成本机无线调试配对和重启恢复授权，保持接收端「Mac 远控」开启。
+2. 暂停 Glide 直连。在平板选择「接收端 → Wi-Fi Direct → Mac 远控 → 重启后开启无线调试 → 下次重启生效」。
+3. 重启后先解锁平板，连上可信 Wi-Fi，再从桌面打开 Glide，保持在 Wi-Fi Direct 接收端。本次开机只尝试一次。新的 Wi-Fi 可能需要系统确认。手动关闭无线调试后，本次开机内再次打开 Glide 不会把它重新打开。
+4. 可从同一菜单关闭自动开启选项。这不会关闭当前的无线调试或撤销已授权限。可在系统中关闭无线调试，并通过 ADB 撤销额外权限。
+
+**电脑端手动授权或撤销**　已在平板成功授权时无需重复授权。首次使用请从 Android 官网下载 [SDK Platform-Tools](https://developer.android.com/tools/releases/platform-tools)。只用数据线连接这台平板，按向导依次完成准备电脑、允许 USB 调试和检查权限。电脑端使用 macOS 终端或 Windows PowerShell，在解压后的 platform-tools 文件夹里运行 `./adb devices`。确认只显示自己的平板，状态为 `device`。若显示 `unauthorized`，请解锁平板并核对电脑的调试请求。用完后按需关闭 USB 调试。
+
+若 ADB 已在电脑的 PATH 中，也可用以下命令。将 `TABLET_SERIAL` 替换为平板的 ADB 序列号。仅在需要时选择对应的一条命令。
+
+```sh
+# 授予平板权限
+adb -s TABLET_SERIAL shell pm grant --user 0 studio.glide.touch.debug android.permission.WRITE_SECURE_SETTINGS
+# 撤销平板权限
+adb -s TABLET_SERIAL shell pm revoke --user 0 studio.glide.touch.debug android.permission.WRITE_SECURE_SETTINGS
+```
+
+**OPPO Pad Mini 的验证结果**　以下是这台 ColorOS 17 平板上申请 `WRITE_SECURE_SETTINGS` 的结果。首次授权使用独立验证应用测试。3.6.0 发布包在原有授权下验证了向导、覆盖升级和自动直连。
+
+| 授权方式 | 实测结果 |
+|---|---|
+| Glide 在平板上通过无线调试申请 | 独立新安装的测试包可以配对并创建触控板。系统优化保持默认状态和临时关闭时，系统均拒绝授予权限，提示调试端缺少 `GRANT_RUNTIME_PERMISSIONS`。重复输入配对码无法解决。 |
+| OPPO Find X8s 通过无线调试为平板授权 | 默认设置下配对成功，授权被拒绝。平板临时打开 `Disable system optimization` 后，手机沿用同一配对再次申请成功。关回开关后，平板测试应用自检和系统权限记录均确认已授权。授权命令由手机发送。测试后已移除临时配对和两端验证应用。 |
+| 电脑通过 USB ADB 授权 | 此前在这台设备上临时打开英文开发者选项中的 `Disable system optimization` 后授权成功。该开关影响全机，测试后已关回。手机未获授该权限。 |
+
+若卸载重装并希望恢复两项自动功能，可重新选择手机辅助授权或电脑授权。已授权的版本建议直接覆盖更新。下面的重启测试使用的是已有权限的常用版。
+
+- 仅开启无线调试恢复时，连续两次重启后打开 Glide，系统均重新开启无线调试，但仍需手动开启「Glide · Wi-Fi 触控」。
+- 两项恢复都开启后，又正常重启了一次平板。解锁时无线调试和 Glide 无障碍服务均已关闭。通过桌面入口打开两端 Glide 后，无线调试自行开启，约 3 秒后 Glide 无障碍服务恢复，约 8 秒后自动连上 OPPO Find X8s。手机能移动平板光标并点开「功能测试」。平板显示「Mac 远控 · 已就绪」，其他无障碍服务列表保持不变。这次测试未连接 Mac 桌面。
+
+**更换设备**
+
+| 更换哪一端 | 需要重新设置的内容 |
+|---|---|
+| 仅换手机 | 新手机选择触控板，按系统提示允许附近设备或位置权限。平板记住新手机，两端更新自动连接对象。新手机打开「Mac 远控」。原平板的本机调试配对和授权保留。如需自动恢复无障碍，请在平板为新手机重新开启。 |
+| 更换平板 | 新平板选择接收端，授权 Wi-Fi 触控，与手机重新配对。使用纯 Wi-Fi Mac 远控时，在新平板另做一次本机无线调试配对。 |
+| 希望新平板重启后自动恢复 | 先检查系统是否会自行恢复无线调试。如果会，直接使用。若不会，可手动开无线调试或单独为新平板授权启用上面的可选功能。原设备的系统权限不会转移。 |
+
+**权限与退出**　[Android 无线调试](https://developer.android.com/tools/adb#wireless) 授予的权限较广。平板使用本机调试服务和系统 HID 工具创建触控板，可按需申请重启恢复权限。选择手机辅助授权时，手机只连接你填写的同网段平板，使用独立的临时调试密钥。手机只会在你确认后申请平板 Glide 的重启恢复权限。向导结束后清理手机临时密钥，平板端的配对记录仍需本人移除。配对码不会保存在设置中。启用后，接收端无障碍服务通过窗口切换事件识别 OPPO 远程桌面，不读取界面内容。切出远程桌面时停止转发 Mac 手势并释放输入。结束后关闭两端「Mac 远控」，不使用调试时请在系统设置关闭无线调试。要撤销本机配对，请在系统无线调试设备列表中忘记 Glide@localhost。此操作独立于 Glide 里记住的手机。
+
+#### 蓝牙 HID
+
+1. 手机选择「触控板 → 蓝牙」，打开「Mac 远控」。平板端确认手机已被识别为外接触控板。如果曾用旧版配对且只识别鼠标，需要在平板上取消这台手机的旧配对，再从手机 Glide 添加新设备。
+2. 平板选「接收端 → 蓝牙」，选择手机启动低延迟连接。连接后可把 Glide 放在后台。手机保持 Glide 触控区在前台。
+3. 在平板进入 OPPO 的「远程控制电脑」，连上 Mac，保持全屏。无需展开虚拟触控板或虚拟鼠标。结束远控后，关闭手机上的「Mac 远控」即可恢复普通手势。
+
+| 手机上的动作 | Mac 上的效果 |
+|---|---|
+| 单指滑动、轻点 | 移动光标、左击 |
+| 双指轻点 | 右击 |
+| 双指上下、左右滑动 | 纵向或横向滚动。上滑往文章末尾读 |
+| 三指同向移动 | 按住左键拖拽，抬指释放 |
+| 四指上滑 | 调度中心 |
+| 四指左右滑动 | 切换相邻桌面 |
+| 四指张开 | 显示或还原桌面 |
+
+四指动作通过 Control 加方向键及 F11 实现，效果取决于 Mac 的系统快捷键设置。未验证原生捏合缩放、旋转、力度触控或可随手指进度控制的桌面动画。Wi-Fi 的「Mac 远控」开启期间，手机的安卓三指和四指设置会保留，关闭后恢复。
 
 ### USB 直连
 
@@ -117,7 +258,7 @@
 
 **双指滑动**　Wi-Fi 模式下，横滑和竖滑的起点与单击的位置相同，滑动过程中光标保持原位。需要更长的滑动距离时，可先在目标区域内把光标往滑动的反方向挪一点。
 
-**开启多指手势**　手机选择「触控板 → Wi-Fi Direct」，点右上角齿轮。三指和四指开关相互独立，默认均关闭。关闭时对应的手势只显示触点。第四指加入会取消尚未触发的三指手势。蓝牙、USB 仍只显示三指和四指触点。在接收端「功能测试」页可以查看收到的手势指令，不会离开测试页。
+**开启多指手势**　手机选择「触控板 → Wi-Fi Direct」，点右上角齿轮。三指和四指开关相互独立，默认均关闭。关闭时对应的手势只显示触点。第四指加入会取消尚未触发的三指手势。普通蓝牙和 USB 模式只显示三指和四指触点。「Mac 远控」的手势见上表。在接收端「功能测试」页可以查看收到的手势指令，不会离开测试页。
 
 **四指切换应用**　接收端需运行 Android 10 或更高版本，并启用支持底部横滑的全面屏手势。可以先在平板底边直接左右滑动试试。可切换的应用和顺序由系统决定，切换后等待较久，反向滑动可能无法回到刚才的应用。此时可用三指上滑悬停打开最近任务。
 
@@ -142,15 +283,19 @@ Wi-Fi 模式会按时间顺序处理触控采样，并以 1/16 dp 为单位传�
 
 实测设备为 OPPO Find X8s 和 OPPO Pad Mini，系统为 ColorOS 17。Wi-Fi Direct 已通过接收端七项操作测试，并在测试页外验证了双指横滑、三指回桌面与打开最近任务、四指在 Glide 和系统设置之间往返切换。蓝牙此前已通过五项操作测试。单次 5 GHz Wi-Fi Direct 测试的 20 个网络包均收到回复，平均往返 4.26 ms。该数值不包含手势处理与屏幕刷新时间，也不代表其他设备上的表现。
 
+**3.6.0 纯 Wi-Fi 远控实测**　OPPO Find X8s 与 OPPO Pad Mini 使用同一个试用 APK。平板重启后，两端自动直连成功，无线调试配对仍有效。无线调试恢复后，Glide 找到变化后的连接端口，未重新输入配对码。在手机的 Glide 触控区模拟手势，Mac 测试窗口收到单指移动、左右点击、双指四向滚动和三指拖拽。四指上滑可进入和退出调度中心。仅验证了这组设备，其他机型的本机调试和触控板支持取决于系统。
+
 ## 从源码构建
 
-在 Windows 上准备 PowerShell、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME`，在仓库根目录执行以下命令。
+在 Windows 上准备 PowerShell、Python 3.8 或更高版本、JDK 17、Android SDK Platform 35 和 Build Tools 35.0.0。设置 `JAVA_HOME` 和 `ANDROID_HOME`，在仓库根目录执行以下命令。
 
 ```powershell
 .\build.ps1
 ```
 
-脚本会编译 Java 源码、运行鼠标报告、Wi-Fi 触控和配对授权测试、打包、签名并验证 `build\Glide.apk`。工具不在默认位置时可指定 `-BuildTools` 和 `-PlatformJar` 的绝对路径。构建过程无需 Gradle。
+Glide 使用 LGPL-3.0 的 SPAKE2-Java 和 spake2-c。详见[第三方许可、对应源码和替换库的构建说明](docs/third-party/README.md)。
+
+首次构建需下载并校验[无线调试依赖](docs/third-party/README.md)，缓存齐全后可离线构建。脚本会编译 Java 源码、运行鼠标报告、Wi-Fi 触控和配对授权测试、打包、签名并验证 `build\Glide.apk`。工具不在默认位置时可指定 `-BuildTools` 和 `-PlatformJar` 的绝对路径。构建过程无需 Gradle。
 
 首次构建会在本机 `.build/` 生成独立签名密钥及密码。请妥善备份，切勿提交。自签版本与 Release 签名不同，不能直接相互覆盖安装。
 
@@ -159,6 +304,14 @@ Wi-Fi 模式会按时间顺序处理触控采样，并以 1/16 dp 为单位传�
 | [Main.java](src/studio/glide/touch/Main.java) | 角色、全屏触控、手势设置、蓝牙 HID |
 | [Direct.java](src/studio/glide/touch/Direct.java) · [Pairing.java](src/studio/glide/touch/Pairing.java) | Wi-Fi Direct、配对与 TLS 传输 |
 | [AutoConnectDialog.java](src/studio/glide/touch/AutoConnectDialog.java) · [PadTrust.java](src/studio/glide/touch/PadTrust.java) · [PadTrustTest.java](tests/PadTrustTest.java) | 自动连接、设备信任和授权范围测试 |
+| [WirelessStartup.java](src/studio/glide/touch/WirelessStartup.java) · [BootRecovery.java](src/studio/glide/touch/BootRecovery.java) · [BootRecoveryTest.java](tests/BootRecoveryTest.java) | 接收端前台恢复无线调试和授权条件测试 |
+| [RecoverySetup.java](src/studio/glide/touch/RecoverySetup.java) · [RecoveryPermission.java](src/studio/glide/touch/RecoveryPermission.java) · [RecoveryPermissionTest.java](tests/RecoveryPermissionTest.java) | 本机配对后的单次授权、前台检查和授权结果测试 |
+| [PhoneSetup.java](src/studio/glide/touch/PhoneSetup.java) · [PhoneGrant.java](src/studio/glide/touch/PhoneGrant.java) · [PhoneConsent.java](src/studio/glide/touch/PhoneConsent.java) | 手机辅助授权、单次确认、超时和临时密钥清理 |
+| [TabletAddress.java](src/studio/glide/touch/TabletAddress.java) · [TabletHelp.java](src/studio/glide/touch/TabletHelp.java) | 局域网地址和端口校验、接收端清理提醒 |
+| [SetupGuide.java](src/studio/glide/touch/SetupGuide.java) · [SetupSteps.java](src/studio/glide/touch/SetupSteps.java) · [SetupStepsTest.java](tests/SetupStepsTest.java) | 接收端分步引导与状态判断测试 |
+| [GestureStartup.java](src/studio/glide/touch/GestureStartup.java) · [GestureRecovery.java](src/studio/glide/touch/GestureRecovery.java) · [GestureRecoveryTest.java](tests/GestureRecoveryTest.java) | 无障碍服务的关机记录、前台恢复、取消和设备授权校验 |
+| [WifiMac.java](src/studio/glide/touch/WifiMac.java) · [LocalPad.java](src/studio/glide/touch/LocalPad.java) · [MacHid.java](src/studio/glide/touch/MacHid.java) | 无线调试配对、本机触控板和报告校验 |
+| [RemotePad.java](src/studio/glide/touch/RemotePad.java) · [MacGesture.java](src/studio/glide/touch/MacGesture.java) | 蓝牙与 Wi-Fi 共用的 Mac 手势 |
 | [Cable.java](src/studio/glide/touch/Cable.java) · [Frames.java](src/studio/glide/touch/Frames.java) | USB 鼠标与输入报告 |
 | [WifiMotion.java](src/studio/glide/touch/WifiMotion.java) · [WifiMotionTest.java](tests/WifiMotionTest.java) | Wi-Fi 指针平滑、加速和手势测试 |
 | [NavigationGesture.java](src/studio/glide/touch/NavigationGesture.java) | 三指上滑与悬停、四指横滑和取消判定 |

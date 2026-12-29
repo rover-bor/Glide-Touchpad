@@ -38,9 +38,9 @@ final class Cable {
   ArrayList<UsbDevice> list=new ArrayList<>(usb.getDeviceList().values());
   if(list.isEmpty()){
    end("未发现设备，请检查数据线与 OTG 方向");
-   new AlertDialog.Builder(a).setTitle("让触控板设备作为 USB 主机")
-   .setMessage("用可传数据的 USB 线直接连接两台安卓设备。请在触控板这端开启 OTG，并选择由本设备控制 USB。也可把 OTG 转接头插在触控板这端。接收端需解锁，必要时选择文件传输。无需开启 USB 调试。")
-   .setPositiveButton("知道了",null).show();return;
+   new GlideDialog(a,"让触控板设备作为 USB 主机")
+   .message("用可传数据的 USB 线直接连接两台安卓设备。请在触控板这端开启 OTG，并选择由本设备控制 USB。也可把 OTG 转接头插在触控板这端。接收端需解锁，必要时选择文件传输。无需开启 USB 调试。")
+   .positive("知道了",null).open();return;
   }
   String[] names=new String[list.size()];
   for(int i=0;i<list.size();i++){
@@ -48,7 +48,7 @@ final class Cable {
    try{n=d.getProductName();}catch(Exception ignored){}
    names[i]=(n==null?"USB 设备":n)+"  ·  "+String.format(Locale.US,"%04X:%04X",d.getVendorId(),d.getProductId());
   }
-  new AlertDialog.Builder(a).setTitle("选择要控制的安卓设备").setItems(names,(dlg,i)->{
+  new GlideDialog(a,"选择要控制的安卓设备").choices(names,-1,(dlg,i)->{
    if(closed)return;
    target=list.get(i);
    try{
@@ -61,7 +61,7 @@ final class Cable {
      usb.requestPermission(target,PendingIntent.getBroadcast(a,0,result,PendingIntent.FLAG_IMMUTABLE|PendingIntent.FLAG_ONE_SHOT));
     }
    }catch(Exception ex){end("无法请求 USB 授权，请检查 OTG 设置");}
-  }).setOnCancelListener(d->end("已取消选择")).show();
+  }).cancelAction(d->end("已取消选择")).open();
  }
  void begin(){
   a.transportState("正在检查 USB 鼠标支持…");
