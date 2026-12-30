@@ -151,16 +151,23 @@ final class Direct {
   }});
  }
  boolean readyToReceive(){
-  return !closed&&a.direct==this&&a.visible&&!a.getSystemService(KeyguardManager.class).isDeviceLocked();
+  if(closed||a.direct!=this||a.getSystemService(KeyguardManager.class).isDeviceLocked())return false;
+  if(a.visible)return true;
+  // Never approve a new device, a preview or an ordinary Wi-Fi session in the background.
+  return receiver&&a.localMac.waiting()&&a.localMac.focus.mayAccept(a.autoTarget(),target,peerId,
+   PadTrust.allows(peersSaved.getAll(),peerId,false),returning,macOffered,preview,false);
+ }
+ boolean trustedControl(){
+  return receiver&&approved&&(returning||remember)&&!preview&&connected&&!closed&&
+   a.direct==this&&service!=null&&service.session==this&&
+   PadTrust.CONTROL.equals(peersSaved.getString(peerId,""))&&
+   !a.getSystemService(KeyguardManager.class).isDeviceLocked();
  }
  boolean macReady(){return connected&&!closed&&macEnabled;}
  // Run all checks on the main thread. Advertising readiness is never a
  // grant: recheck local consent and the pinned control session on each report.
  boolean canReceiveMac(){
-  return receiver&&macOffered&&approved&&(returning||remember)&&!preview&&connected&&!closed&&
-   a.direct==this&&service!=null&&service.session==this&&
-   PadTrust.CONTROL.equals(peersSaved.getString(peerId,""))&&
-   a.wifiMacReady()&&!a.getSystemService(KeyguardManager.class).isDeviceLocked();
+  return macOffered&&trustedControl()&&a.wifiMacReady()&&service.desktop();
  }
  void updateMac(boolean ready){
   if(macEnabled==ready)return;
@@ -244,7 +251,7 @@ final class Direct {
      }
      if(receiver&&!preview){
       service=CursorService.running;
-      if(service==null||!a.visible||!service.show(this)){end("请解锁设备并重新开启 Glide 手势服务");return;}
+      if(service==null||!service.show(this)){end("请解锁设备并重新开启 Glide 手势服务");return;}
       if(a.check!=null&&a.check.isShowing())service.testMode(true);
      }
      // Save only after the pinned handshake and receiver setup both succeeded.
@@ -322,8 +329,10 @@ final class Direct {
  void disconnected(String reason){
   main.post(()->{
    if(closed||a.direct!=this)return;
-   a.endTransport(reason);
-   if(target!=null&&target.equals(a.autoTarget()))a.scheduleAuto();
+   boolean retry=target!=null&&target.equals(a.autoTarget());
+   boolean inDesktop=retry&&receiver&&trustedControl()&&a.localMac.remoteWait();
+   a.endTransport(reason,inDesktop);
+   if(retry)a.scheduleAuto();
   });
  }
  void end(String reason){main.post(()->{if(!closed&&a.direct==this)a.endTransport(reason);});}

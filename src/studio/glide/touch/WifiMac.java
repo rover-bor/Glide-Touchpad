@@ -14,6 +14,7 @@ import io.github.muntashirakon.adb.android.AdbMdns;
 final class WifiMac {
  static final String ENABLED="wifiMacReceiver",PAIRED="localPadPaired";
  final Main a;
+ final DesktopFocus focus=new DesktopFocus();
  LocalPad worker;
  boolean ready,discovering;
  String detail="";
@@ -44,14 +45,29 @@ final class WifiMac {
   }
   if(feedback!=null)feedback.setText(detail);
  }
+ boolean eligible(String id){
+  return receiver()&&enabled()&&paired()&&id!=null&&id.equals(a.autoTarget())&&
+    PadTrust.allows(a.trustedPads.getAll(),id,false)&&CursorService.running!=null;
+ }
  void watch(boolean on){
-  if(a.direct!=null&&a.direct.service!=null)a.direct.service.watchDesktop(on);
+  CursorService service=CursorService.running;
+  if(service!=null&&(on||service.observer==this))service.watchDesktop(on?this:null);
+ }
+ boolean waiting(){
+  return CursorService.running!=null&&CursorService.running.observer==this&&eligible(a.autoTarget());
+ }
+ boolean remoteWait(){
+  return waiting()&&focus.active()&&!a.getSystemService(KeyguardManager.class).isDeviceLocked();
+ }
+ void focusChanged(){
+  android.util.Log.i("GlideMac",focus.active()?"远程桌面已进入":"远程桌面已离开");
+  if(!a.visible&&!focus.active())a.pausePendingReceiver();
  }
  void session(){
   if(!inSession()||!enabled())return;
   a.timer.removeCallbacks(idle);
-  if(ready)watch(true);
-  else if(!busy()&&paired()&&detail.isEmpty())discover();
+  watch(true);
+  if(!ready&&!busy()&&paired()&&detail.isEmpty())discover();
  }
  void foreground(){
   // ColorOS may keep the trusted peer but turn off wireless debugging at reboot.
@@ -61,8 +77,8 @@ final class WifiMac {
   }
  }
  void reset(){if(worker!=null)worker.resetInput();}
- void stop(){
-  watch(false);
+ void stop(){watch(false);releaseWorker();}
+ void releaseWorker(){
   ready=false;
   if(worker!=null){worker.finish();worker=null;}
   a.timer.removeCallbacks(idle);a.timer.removeCallbacks(timeout);
@@ -78,7 +94,7 @@ final class WifiMac {
  }
  void launch(int pairPort,String password,int connectPort){
   if(!receiver()||a.getSystemService(KeyguardManager.class).isDeviceLocked())return;
-  stop();
+  releaseWorker();
   detail=pairPort==0?"正在启动本机触控板…":"正在与本机配对…";
   worker=new LocalPad(this,pairPort,password,connectPort);
   worker.start();a.timer.postDelayed(timeout,16000);refresh();
@@ -95,6 +111,7 @@ final class WifiMac {
  }
  void started(){
   a.timer.removeCallbacks(timeout);ready=true;
+  android.util.Log.i("GlideMac",focus.active()?"触控板就绪 · 远程桌面已识别":"触控板就绪 · 等待远程桌面");
   detail="";refresh();
   if(inSession())watch(true);
   else a.timer.postDelayed(idle,90000);

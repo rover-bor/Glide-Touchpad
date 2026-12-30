@@ -30,26 +30,30 @@ public final class CursorService extends AccessibilityService {
  void resetInput(){
   handler.removeCallbacks(idlePan);buttons=0;pans.clear();
  }
- boolean watching,desktop;
- void watchDesktop(boolean on){
-  if(watching==on)return;
-  if(desktop&&session!=null)session.a.wifiMacReset();
-  desktop=false;watching=on;
+ WifiMac observer;
+ boolean desktop(){return observer!=null&&observer.focus.active();}
+ void watchDesktop(WifiMac next){
+  if(observer==next)return; // Never erase an earlier OPPO event when HID becomes ready.
+  if(observer!=null){observer.reset();observer.focus.stop();}
+  observer=next;
+  if(next!=null)next.focus.start();
   if(arrow!=null)arrow.setVisibility(View.VISIBLE);
   AccessibilityServiceInfo info=getServiceInfo();
   if(info!=null){
-   info.eventTypes=on?AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED:0;
-   info.notificationTimeout=on?0:100;
+   info.eventTypes=next!=null?AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED:0;
+   info.notificationTimeout=next!=null?0:100;
    setServiceInfo(info);
   }
  }
  public void onAccessibilityEvent(AccessibilityEvent e){
-  if(!watching||session==null||e.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
-  boolean remote=MacHid.desktop(e.getPackageName(),e.getClassName());
-  if(desktop==remote)return;
-  if(!remote)session.a.wifiMacReset();
-  desktop=remote;
-  if(arrow!=null)arrow.setVisibility(remote?View.INVISIBLE:View.VISIBLE);
+  if(observer==null||e.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
+  if(!observer.focus.changed(e.getPackageName(),e.getClassName()))return;
+  if(!desktop()){
+   observer.reset();
+   if(session!=null)session.updateMac(false);
+  }
+  if(arrow!=null)arrow.setVisibility(desktop()?View.INVISIBLE:View.VISIBLE);
+  observer.focusChanged();
  }
  public void onInterrupt(){terminate();}
  protected void onServiceConnected(){
@@ -61,10 +65,10 @@ public final class CursorService extends AccessibilityService {
   if(shutdown!=null){unregisterReceiver(shutdown);shutdown=null;}
   terminate();if(running==this)running=null;super.onDestroy();
  }
- void terminate(){if(session!=null)session.end("手势服务已停止");hide();}
+ void terminate(){watchDesktop(null);if(session!=null)session.end("手势服务已停止");hide();}
  void testMode(boolean testing){
   if(arrow==null)return;
-  arrow.setVisibility(testing?View.INVISIBLE:View.VISIBLE);
+  arrow.setVisibility(testing||desktop()?View.INVISIBLE:View.VISIBLE);
   resetInput();
   if(stroke!=null&&!busy)pump();
  }
@@ -73,6 +77,7 @@ public final class CursorService extends AccessibilityService {
   session=d;
   try{
    arrow=new Pointer(this);
+   if(desktop())arrow.setVisibility(View.INVISIBLE);
    WindowManager.LayoutParams p=new WindowManager.LayoutParams(-1,-1,WindowManager.LayoutParams.TYPE_ACCESSIBILITY_OVERLAY,
     WindowManager.LayoutParams.FLAG_NOT_TOUCHABLE|WindowManager.LayoutParams.FLAG_NOT_FOCUSABLE|WindowManager.LayoutParams.FLAG_LAYOUT_IN_SCREEN,PixelFormat.TRANSLUCENT);
    p.gravity=Gravity.TOP|Gravity.LEFT;p.layoutInDisplayCutoutMode=WindowManager.LayoutParams.LAYOUT_IN_DISPLAY_CUTOUT_MODE_SHORT_EDGES;
@@ -82,7 +87,6 @@ public final class CursorService extends AccessibilityService {
   }catch(Exception e){hide();return false;}
  }
  void hide(){
-  watchDesktop(false);
   generation++;handler.removeCallbacksAndMessages(null);
   if(stroke!=null){
    try{Path path=new Path();path.moveTo(px,py);
@@ -93,7 +97,7 @@ public final class CursorService extends AccessibilityService {
   arrow=null;session=null;resetInput();busy=swiping=false;stroke=null;
  }
  void input(Direct d,int frame){
-  if(session!=d||arrow==null||desktop)return;
+  if(session!=d||arrow==null||desktop())return;
   if(getSystemService(KeyguardManager.class).isDeviceLocked()){terminate();return;}
   int type=frame>>>24;
   if(type==Frames.PREVIOUS||type==Frames.NEXT){

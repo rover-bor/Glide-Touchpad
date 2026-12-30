@@ -38,7 +38,7 @@ public class Main extends Activity {
  boolean wifiMacReady(){return receive&&mode==WIFI&&localMac.enabled()&&localMac.ready;}
  void wifiMacInput(int frame){
   CursorService service=CursorService.running;
-  if(wifiMacReady()&&service!=null&&service.session==direct&&service.desktop&&localMac.worker!=null)
+  if(wifiMacReady()&&service!=null&&service.session==direct&&service.desktop()&&localMac.worker!=null)
    localMac.worker.input(frame);
  }
  void wifiMacReset(){localMac.reset();}
@@ -74,14 +74,19 @@ public class Main extends Activity {
    link.setText(active()?(linked()?"断开连接":"取消连接"):prompt);
    link.setBackground(box(linked()?0xff22443f:mint,24));link.setTextColor(linked()?mint:bg);
    if(wifiMac()&&linked()){
-    diag.setText(direct.macReady()?"Mac 远控已就绪 · 请在平板进入 OPPO 远程桌面":"等待平板开启 Mac 远控 · 需记住设备并允许控制");
+    diag.setText(direct.macReady()?"Mac 远控已就绪 · OPPO 远程桌面":"等待平板开启 Mac 远控并进入 OPPO 远程桌面");
     return;
    }
    diag.setText(transportMessage.isEmpty()?(mode==USB?"触控板端需开启 OTG，使用 USB 数据线":"请先在接收端点「开始接收」"):transportMessage);
   }
  }
- void endTransport(String reason){
-  if(receive&&mode==WIFI)localMac.stop();
+ void endTransport(String reason){endTransport(reason,false);}
+ void endTransport(String reason,boolean keepFocus){
+  if(dragCheck!=null)dragCheck.stop();
+  timer.removeCallbacks(pauseReceiver);
+  if(receive&&mode==WIFI){
+   if(keepFocus)localMac.releaseWorker();else localMac.stop();
+  }
   if(direct!=null){direct.close();direct=null;}
   if(cable!=null){cable.close();cable=null;}
   transportState(reason);
@@ -169,6 +174,7 @@ public class Main extends Activity {
   if(!getSystemService(android.location.LocationManager.class).isLocationEnabled()){
    transportState("请打开系统定位开关后重试");return;
   }
+  if(receive)localMac.watch(!previewOnly&&localMac.eligible(target));
   direct=new Direct(this,previewOnly,target);transportState("准备 Wi-Fi Direct…");direct.start();
  }
 
@@ -181,15 +187,21 @@ public class Main extends Activity {
   diag.setTextColor(failedReports>0?0xffffb380:muted);
   android.util.Log.i("GlideHID",info);
  }
+ DragCheck dragCheck;
  void testPointer(){
   if(wifiMac()){note("请在 OPPO 远控全屏中滑动测试");return;}
   if(!linked()){note("请先建立连接");return;}
+  if(mode==WIFI){new DragCheck(this);return;}
+  movePointer();
+ }
+ void movePointer(){
   int targetMode=mode;
+  Direct session=direct;
   BluetoothDevice target=host;
   for(int i=0;i<64;i++){
    final int step=i;
    timer.postDelayed(()->{
-    if(!receive&&visible&&mode==targetMode&&linked()&&host==target&&pad.count==0&&(held|drag|pulse)==0)
+    if(!receive&&visible&&mode==targetMode&&direct==session&&linked()&&host==target&&pad.count==0&&(held|drag|pulse)==0)
      send(step<16||step>=48?10:-10,0,0);
     if(step==63)stats();
    },i*22);
@@ -599,7 +611,7 @@ public class Main extends Activity {
   }catch(Exception ex){android.util.Log.w("GlideHID","Link unavailable");}
  }
  protected void onStart(){
-  super.onStart();visible=true;retries=0;wirelessStartup.arm();gestureStartup.arm();scheduleAuto();localMac.foreground();
+  super.onStart();timer.removeCallbacks(pauseReceiver);visible=true;retries=0;wirelessStartup.arm();gestureStartup.arm();scheduleAuto();localMac.foreground();
   if(receive)timer.post(refresh);else syncLink();
   if(check!=null&&check.isShowing()&&CursorService.running!=null)CursorService.running.testMode(true);
  }
@@ -607,13 +619,16 @@ public class Main extends Activity {
   super.onResume();
   if(guide.showing())guide.update();
  }
- @Override protected void onPause(){phoneSetup.pause();super.onPause();}
+ @Override protected void onPause(){if(dragCheck!=null)dragCheck.stop();phoneSetup.pause();super.onPause();}
  protected void onStop(){
   recoverySetup.leave();
   wirelessStartup.cancel();gestureStartup.cancel();
   if(!receive)remotePad.reset();
   visible=false;menuRequested=false;timer.removeCallbacks(btAuto);timer.removeCallbacks(refresh);timer.removeCallbacks(autoStart);
-  if(direct!=null&&direct.target!=null&&!direct.connected)endTransport("已暂停自动连接");
+  if(!linked()&&localMac.waiting()){
+   // The new window event can arrive on either side of onStop.
+   pausePendingReceiver();
+  }else if(direct!=null&&direct.target!=null&&!direct.connected)endTransport("已暂停自动连接");
   if(check!=null&&CursorService.running!=null)CursorService.running.testMode(false);
   if(!receive){syncLink();release();if(mode==WIFI&&linked())endTransport("触控板已退至后台");}
   super.onStop();
@@ -810,8 +825,19 @@ public class Main extends Activity {
   String id=autoTarget();
   autoButton.setText(id==null?"关闭":peerName(id).isEmpty()?peerLabel(id):peerName(id));
  }
+ final Runnable pauseReceiver=()->{
+  if(visible||linked())return;
+  if(localMac.remoteWait()){
+   if(!active())this.autoStart.run();
+  }else if(direct!=null&&direct.target!=null)endTransport("已暂停自动连接");
+  else if(!active())localMac.watch(false);
+ };
+ void pausePendingReceiver(){
+  timer.removeCallbacks(pauseReceiver);
+  timer.postDelayed(pauseReceiver,1200);
+ }
  final Runnable autoStart=()->{
-  if(!visible||mode!=WIFI||active()||awaitingService||isFinishing()||isDestroyed()
+  if((!visible&&!localMac.remoteWait())||mode!=WIFI||active()||awaitingService||isFinishing()||isDestroyed()
      ||recoverySetup.showing()||phoneSetup.showing()||localMac.dialog!=null)return;
   if(guide.showing()){guide.deferAuto();return;}
   String id=autoTarget();
@@ -822,12 +848,16 @@ public class Main extends Activity {
    awaitGestureBinding();return;
   }
   beginTransport(preview,id);
+  if(!active())localMac.watch(false);
  };
  void awaitGestureBinding(){timer.postDelayed(autoStart,180);}
  void scheduleAuto(){
   btAuto.start();
   timer.removeCallbacks(autoStart);
-  if(visible&&mode==WIFI&&!active()&&autoTarget()!=null)timer.postDelayed(autoStart,800);
+  if((visible||localMac.remoteWait())&&mode==WIFI&&!active()&&autoTarget()!=null){
+   if(receive)localMac.watch(localMac.eligible(autoTarget()));
+   timer.postDelayed(autoStart,800);
+  }
  }
  void selectTarget(String id){
   prefs.edit().putString(targetKey(),id).apply();gestureStartup.checkTarget();refreshAuto();
@@ -835,7 +865,7 @@ public class Main extends Activity {
   if(!id.isEmpty()){
    if(direct!=null&&(!direct.connected||!id.equals(direct.peerId)))endTransport("");
    scheduleAuto();
-  }else timer.removeCallbacks(autoStart);
+  }else{timer.removeCallbacks(autoStart);if(!active())localMac.watch(false);}
  }
  AutoConnectDialog autoDialog;
  void autoMenu(){
@@ -1090,7 +1120,7 @@ public class Main extends Activity {
   public boolean onTouchEvent(MotionEvent e){
    int a=e.getActionMasked(),n=e.getPointerCount();
    if(wifiMac()&&!macRemote()){
-    if(a==MotionEvent.ACTION_DOWN)note(linked()?"请在平板开启 Mac 远控，记住手机并允许控制":"请先连接平板");
+    if(a==MotionEvent.ACTION_DOWN)note(linked()?"请在平板开启 Mac 远控并进入 OPPO 远程桌面":"请先连接平板");
     return true;
    }
    if(macRemote()&&(mode==WIFI||!boot)&&linked()){
