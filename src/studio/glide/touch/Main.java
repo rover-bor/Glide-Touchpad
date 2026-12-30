@@ -74,7 +74,7 @@ public class Main extends Activity {
    link.setText(active()?(linked()?"断开连接":"取消连接"):prompt);
    link.setBackground(box(linked()?0xff22443f:mint,24));link.setTextColor(linked()?mint:bg);
    if(wifiMac()&&linked()){
-    diag.setText(direct.macReady()?"Mac 远控已就绪 · OPPO 远程桌面":"等待平板开启 Mac 远控并进入 OPPO 远程桌面");
+    diag.setText(direct.macReady()?"Mac 远控已就绪 · OPPO 远程桌面":"等待平板就绪 · 请让 OPPO 远程桌面保持全屏");
     return;
    }
    diag.setText(transportMessage.isEmpty()?(mode==USB?"触控板端需开启 OTG，使用 USB 数据线":"请先在接收端点「开始接收」"):transportMessage);
@@ -625,6 +625,7 @@ public class Main extends Activity {
   wirelessStartup.cancel();gestureStartup.cancel();
   if(!receive)remotePad.reset();
   visible=false;menuRequested=false;timer.removeCallbacks(btAuto);timer.removeCallbacks(refresh);timer.removeCallbacks(autoStart);
+  if(receive&&mode==WIFI)localMac.recheck();
   if(!linked()&&localMac.waiting()){
    // The new window event can arrive on either side of onStop.
    pausePendingReceiver();
@@ -827,6 +828,9 @@ public class Main extends Activity {
  }
  final Runnable pauseReceiver=()->{
   if(visible||linked())return;
+  if(localMac.waiting()&&localMac.busy()&&!localMac.ready){
+   pausePendingReceiver();return;
+  }
   if(localMac.remoteWait()){
    if(!active())this.autoStart.run();
   }else if(direct!=null&&direct.target!=null)endTransport("已暂停自动连接");
@@ -1120,7 +1124,7 @@ public class Main extends Activity {
   public boolean onTouchEvent(MotionEvent e){
    int a=e.getActionMasked(),n=e.getPointerCount();
    if(wifiMac()&&!macRemote()){
-    if(a==MotionEvent.ACTION_DOWN)note(linked()?"请在平板开启 Mac 远控并进入 OPPO 远程桌面":"请先连接平板");
+    if(a==MotionEvent.ACTION_DOWN)note(linked()?"等待平板确认远程桌面，请保持 OPPO 远控全屏":"请先连接平板");
     return true;
    }
    if(macRemote()&&(mode==WIFI||!boot)&&linked()){

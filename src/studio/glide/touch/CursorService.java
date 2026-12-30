@@ -31,7 +31,7 @@ public final class CursorService extends AccessibilityService {
   handler.removeCallbacks(idlePan);buttons=0;pans.clear();
  }
  WifiMac observer;
- boolean desktop(){return observer!=null&&observer.focus.active();}
+ boolean desktop(){return observer!=null&&observer.focus.verified();}
  void watchDesktop(WifiMac next){
   if(observer==next)return; // Never erase an earlier OPPO event when HID becomes ready.
   if(observer!=null){observer.reset();observer.focus.stop();}
@@ -47,7 +47,11 @@ public final class CursorService extends AccessibilityService {
  }
  public void onAccessibilityEvent(AccessibilityEvent e){
   if(observer==null||e.getEventType()!=AccessibilityEvent.TYPE_WINDOW_STATE_CHANGED)return;
-  if(!observer.focus.changed(e.getPackageName(),e.getClassName()))return;
+  boolean changed=observer.focus.changed(e.getPackageName(),e.getClassName());
+  if(changed)applyFocus();
+  observer.recheck();
+ }
+ void applyFocus(){
   if(!desktop()){
    observer.reset();
    if(session!=null)session.updateMac(false);

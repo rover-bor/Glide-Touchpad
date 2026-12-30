@@ -15,6 +15,8 @@ import java.security.PrivateKey;
 import java.security.cert.Certificate;
 import java.util.concurrent.ArrayBlockingQueue;
 import java.util.concurrent.TimeUnit;
+import java.util.concurrent.ExecutorService;
+import java.util.concurrent.Executors;
 import javax.security.auth.x500.X500Principal;
 
 /** The receiver's address and HID service are fixed locally. Never pass a command,
@@ -58,6 +60,26 @@ final class LocalPad extends Thread {
   protected PrivateKey getPrivateKey(){return key;}
   protected Certificate getCertificate(){return cert;}
  }
+ // Match both the input window and focused activity. A dialog above the
+ // desktop or a different foreground task must not receive remote gestures.
+ // Fixed, local-only command. Only one bit leaves the shell, never window titles.
+ static final String FOCUS_QUERY="exec:/system/bin/dumpsys -t 1 window displays 2>/dev/null | "+
+  "/system/bin/awk '"+
+  "/^[ ]*mCurrentFocus=/{n++; w=($1 ~ /^mCurrentFocus=Window[{]/ && $3 ~ /^com[.]oplus[.]remotecontrol\\/com[.]oplus[.]remotecontrol[.][A-Za-z0-9_.]*[.]RemoteControlDesktopActivity[}]$/)} "+
+  "/^[ ]*mFocusedApp=/{m++; a=($1 ~ /^mFocusedApp=ActivityRecord[{]/ && $3 ~ /^com[.]oplus[.]remotecontrol\\/(com[.]oplus[.]remotecontrol)?[.][A-Za-z0-9_.]*[.]RemoteControlDesktopActivity$/)} "+
+  "END{printf \"%d\", (n==1 && m==1 && w && a)}'";
+ private final ExecutorService checks=Executors.newSingleThreadExecutor(r->new Thread(r,"Glide desktop focus"));
+ void checkFocus(long ticket){
+  checks.execute(()->{
+   boolean matched=false;
+   try(AdbStream probe=client.openStream(FOCUS_QUERY)){
+    byte[] answer=new byte[1];
+    matched=probe.read(answer,0,1)==1&&answer[0]=='1';
+   }catch(Exception ignored){matched=false;}
+   boolean result=matched;
+   if(!stopped)owner.post(this,()->owner.checked(ticket,result));
+  });
+ }
  final WifiMac owner;
  private String code;
  final int pairingPort,connectionPort;
@@ -74,7 +96,7 @@ final class LocalPad extends Thread {
  }
  void resetInput(){epoch++;reports.clear();reports.offer(RESET);}
  void finish(){
-  stopped=true;resetInput();interrupt();
+  stopped=true;checks.shutdownNow();resetInput();interrupt();
   // Disconnect off the UI thread, including when a write is waiting for ADB.
   Identity current=client;
   if(current!=null)new Thread(()->disconnect(current),"Glide release").start();

@@ -23,7 +23,37 @@ final class WifiMac {
  EditText pair,connection,code;
  AdbMdns pairingService,connectionService;
  int generation;
- final Runnable idle=()->{if(!inSession())stop();};
+ final Runnable idle=()->{if(!inSession()&&!remoteWait())stop();};
+ private LocalPad checking;
+ private final Runnable probe=this::checkFocus;
+ private final Runnable expire=()->{
+  focus.invalidate();
+  applyFocus();
+ };
+ private void applyFocus(){
+  CursorService service=CursorService.running;
+  if(service!=null&&service.observer==this)service.applyFocus();
+ }
+ // Reconcile noisy or missing accessibility events. Coalesce bursts, keep
+ // blocking I/O off the HID queue, and never apply a result after a newer event.
+ void recheck(){
+  if(!ready||worker==null||checking!=null)return;
+  a.timer.removeCallbacks(probe);a.timer.postDelayed(probe,75);
+ }
+ private void checkFocus(){
+  CursorService service=CursorService.running;
+  if(!ready||checking!=null||worker==null||service==null||service.observer!=this)return;
+  checking=worker;
+  a.timer.postDelayed(expire,1100);
+  checking.checkFocus(focus.revision());
+ }
+ void checked(long ticket,boolean matched){
+  a.timer.removeCallbacks(expire);checking=null;
+  if(ticket!=focus.revision()){recheck();return;}
+  boolean unlocked=!a.getSystemService(KeyguardManager.class).isDeviceLocked();
+  if(focus.confirm(ticket,matched&&unlocked&&!a.visible))applyFocus();
+  if(!a.visible)a.timer.postDelayed(probe,focus.verified()?1200:1800);
+ }
  final Runnable timeout=()->failed("本机连接超时，请检查无线调试后重试");
  final Runnable missing=()->failed("请在开发者选项中打开无线调试后返回 Glide。若已开启，可手动填连接端口");
 
@@ -60,14 +90,18 @@ final class WifiMac {
   return waiting()&&focus.active()&&!a.getSystemService(KeyguardManager.class).isDeviceLocked();
  }
  void focusChanged(){
-  android.util.Log.i("GlideMac",focus.active()?"远程桌面已进入":"远程桌面已离开");
+  android.util.Log.i("GlideMac",focus.verified()?"已核实远程桌面":focus.active()?"等待核实远程桌面":"远程桌面已暂停");
+  // The desktop may open before the phone connects. Start the local
+  // verifier while waiting, but only for the owner's selected trusted pad.
+  if(focus.active()&&!a.linked()&&waiting()&&!busy()&&detail.isEmpty())discover();
   if(!a.visible&&!focus.active())a.pausePendingReceiver();
  }
  void session(){
   if(!inSession()||!enabled())return;
   a.timer.removeCallbacks(idle);
   watch(true);
-  if(!ready&&!busy()&&paired()&&detail.isEmpty())discover();
+  if(ready)recheck();
+  else if(!busy()&&paired()&&detail.isEmpty())discover();
  }
  void foreground(){
   // ColorOS may keep the trusted peer but turn off wireless debugging at reboot.
@@ -80,6 +114,8 @@ final class WifiMac {
  void stop(){watch(false);releaseWorker();}
  void releaseWorker(){
   ready=false;
+  a.timer.removeCallbacks(expire);a.timer.removeCallbacks(probe);checking=null;
+  focus.invalidate();
   if(worker!=null){worker.finish();worker=null;}
   a.timer.removeCallbacks(idle);a.timer.removeCallbacks(timeout);
   if(discovering)stopDiscovery();
@@ -111,10 +147,11 @@ final class WifiMac {
  }
  void started(){
   a.timer.removeCallbacks(timeout);ready=true;
-  android.util.Log.i("GlideMac",focus.active()?"触控板就绪 · 远程桌面已识别":"触控板就绪 · 等待远程桌面");
+  android.util.Log.i("GlideMac","触控板就绪 · 等待核实远程桌面");
   detail="";refresh();
   if(inSession())watch(true);
   else a.timer.postDelayed(idle,90000);
+  recheck();
   if(a.visible)a.note("Mac 远控已就绪");
  }
  void stopDiscovery(){
@@ -163,7 +200,7 @@ final class WifiMac {
   GlideDialog ui=new GlideDialog(a,"Mac 远控");
   ui.message(ready?"本机触控板已就绪。请在手机开启 Wi-Fi 的「Mac 远控」，再进入 OPPO 远程控制电脑。":
     !detail.isEmpty()?detail:"已与本机配对。保持无线调试开启，连接已记住的手机后自动启动。");
-  ui.message("\n只在 OPPO 远程桌面转发 Mac 手势。关闭后会停止本机调试连接。要撤销配对，请在系统无线调试中忘记 Glide@localhost。");
+  ui.message("\n通过本机无线调试核对前台窗口，仅在 OPPO 远程桌面转发 Mac 手势。不读取屏幕内容。关闭后会停止本机调试连接。要撤销配对，请在系统无线调试中忘记 Glide@localhost。");
   String recovery=!a.wirelessStartup.enabled()?"关闭":a.wirelessStartup.granted()?"已开启":"需授权";
   ui.alternate("重启恢复权限  ·  "+(a.wirelessStartup.granted()?"已授予":"设置向导")+"  ›",
     (d,i)->a.timer.post(()->a.guide.open(SetupGuide.RECOVERY)));

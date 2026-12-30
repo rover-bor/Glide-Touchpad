@@ -167,7 +167,7 @@ final class Direct {
  // Run all checks on the main thread. Advertising readiness is never a
  // grant: recheck local consent and the pinned control session on each report.
  boolean canReceiveMac(){
-  return macOffered&&trustedControl()&&a.wifiMacReady()&&service.desktop();
+  return !a.visible&&macOffered&&trustedControl()&&a.wifiMacReady()&&service.desktop();
  }
  void updateMac(boolean ready){
   if(macEnabled==ready)return;
