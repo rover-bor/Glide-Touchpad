@@ -68,6 +68,12 @@ public final class WifiMotionTest {
   System.out.println("Verified cursor anchors, clipped endpoints, edge reversal and tap prevention");
  }
  public static void main(String[] args){
+  for(boolean swapped:new boolean[]{false,true}){
+   check(WifiMotion.scrolls(1,swapped,false)==swapped);
+   check(WifiMotion.scrolls(2,swapped,false)!=swapped);
+   check(!WifiMotion.scrolls(1,swapped,true));
+   check(!WifiMotion.scrolls(3,swapped,false)&&!WifiMotion.scrolls(4,swapped,false));
+  }
   cursorPan();
   navigation();
   Frames f=new Frames();

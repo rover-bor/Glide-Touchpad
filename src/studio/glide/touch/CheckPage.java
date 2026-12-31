@@ -66,7 +66,7 @@ final class CheckPage extends Dialog {
   done=keys=0;last=-1;flash=0;scrollPosition=0;x=y=-1;
   board.length=0;
   progress.setText("功能测试   0 / "+count);
-  details.setText(a.modesList[a.mode]+"  ·  在点阵区移动，双指"+directions());
+  details.setText(a.modesList[a.mode]+"  ·  在点阵区移动，测试"+directions());
   board.invalidate();
  }
  void mark(int i,int amount){
@@ -169,7 +169,7 @@ final class CheckPage extends Dialog {
    if(x<0){
     ink.setColor(a.white);c.drawText("把光标移入点阵区",w/2,h/2-4*d,ink);
     ink.setTextSize(12*d);ink.setColor(a.muted);
-    c.drawText("左右键分别点击，双指"+directions(),w/2,h/2+19*d,ink);
+    c.drawText("分别测试左右键和"+directions(),w/2,h/2+19*d,ink);
    }
    ink.setStrokeWidth(2*d);ink.setStrokeCap(Paint.Cap.ROUND);
    for(int j=1;j<Math.min(length,xs.length);j++){

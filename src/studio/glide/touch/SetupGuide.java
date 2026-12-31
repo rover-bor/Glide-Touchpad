@@ -213,7 +213,7 @@ final class SetupGuide {
     explain("等待手机连接","手机打开 Glide，选「触控板 → Wi-Fi Direct」。如未自动连接，点「搜索接收端」并选中平板。");
     finish("返回接收页");break;
    case CONNECTED:
-    explain("手机已连接","在手机触控区单指移动，轻点单击，双指滑动。控制平板无需无线调试或电脑授权。");
+    explain("手机已连接","默认单指移动光标、轻点单击、双指滚动。打开「单指刷视频」后，单指滚动，双指移动光标。控制平板无需无线调试或电脑授权。");
     option("可选 · 设置 Mac 远控",()->select(MAC));finish("完成");break;
    case UNSUPPORTED:
     explain("本机不支持无线调试","Wi-Fi 远控 Mac 需要 Android 11 或更高版本。仍可用手机控制平板。");

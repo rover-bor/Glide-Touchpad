@@ -15,7 +15,7 @@ import javax.net.ssl.SSLSocket;
 final class Direct {
  final Main a;
  final boolean receiver,previewOnly;
- final String target;
+ String target; // Set before the transport thread starts, also for manual reuse of a pinned group.
  final SharedPreferences peersSaved;
  volatile String peerId;
  String peerName;
@@ -31,8 +31,11 @@ final class Direct {
  volatile ServerSocket listener;
  volatile GlideDialog confirm;
  WifiP2pManager.Channel channel;
- boolean ownsGroup,negotiating,discovery,registered,transportStarted,chosen,preview;
+ boolean negotiating,discovery,registered,transportStarted,chosen,preview;
  int tries;
+ DirectGroup borrowed,created;
+ boolean confirmedEmpty;
+ static String groupKey(boolean receiver,String id){return (receiver?"hostGroup.":"padGroup.")+id;}
  String selected;
  GlideDialog chooser;
  WifiManager.WifiLock lock;
@@ -56,13 +59,65 @@ final class Direct {
   try{
    channel=manager.initialize(a.getApplicationContext(),Looper.getMainLooper(),()->end("Wi-Fi Direct 服务已断开"));
    if(channel==null){end("Wi-Fi Direct 初始化失败");return;}
-   manager.requestGroupInfo(channel,g->{
-    if(closed)return;
-    if(g!=null){end("已有 Wi-Fi 直连组，请先在系统中结束其他直连");return;}
-    if(receiver)host();else search();
-   });
+   inspectGroup(false);
    main.postDelayed(()->{if(!connected&&!closed)end("配对超时，请先打开接收端再重试");},150000);
   }catch(RuntimeException e){end("无法使用 Wi-Fi Direct，请检查附近设备权限");}
+ }
+ static DirectGroup snapshot(WifiP2pGroup g){
+  int size=g.getClientList().size();
+  WifiP2pDevice other=!g.isGroupOwner()?g.getOwner():size==1?g.getClientList().iterator().next():null;
+  return new DirectGroup(g.isGroupOwner(),g.getNetworkName(),g.getInterface(),
+   other==null?null:other.deviceName,size);
+ }
+ DirectGroup.Action recovery(DirectGroup group){
+  boolean pinned=target!=null&&target.equals(a.autoTarget())&&peersSaved.contains(target);
+  return group.action(receiver,pinned,pinned?a.peerName(target):null,
+   pinned?a.prefs.getString(groupKey(receiver,target),""):"");
+ }
+ void inspectGroup(boolean settled){
+  if(closed)return;
+  try{manager.requestGroupInfo(channel,g->{
+   if(closed)return;
+   if(g==null){
+    if(receiver){
+     if(target==null&&settled)a.localMac.watch(false);
+     host();
+    }else search();
+    return;
+   }
+   // Android may report the previous session briefly while removing its group.
+   if(!settled){
+    // A manual retry starts without a target. Observe desktop transitions while
+    // resolving a possible pinned group, even if the user switches immediately.
+    if(receiver&&target==null&&!previewOnly&&a.localMac.eligible(a.autoTarget()))a.localMac.watch(true);
+    main.postDelayed(()->inspectGroup(true),850);return;
+   }
+   DirectGroup group=snapshot(g);
+   // A manual retry on an already joined group must still pin the selected
+   // device. Never turn it into an open-ended pairing on that network.
+   if(target==null&&(a.visible||(receiver&&a.localMac.waiting())))target=a.autoTarget();
+   DirectGroup.Action action=recovery(group);
+   if(action==DirectGroup.Action.REUSE){
+    resumeGroup(group,false);return;
+   }
+   if(action==DirectGroup.Action.ASK&&a.visible){
+    chooser=new GlideDialog(a,"继续使用空闲直连组？")
+     .message("平板上有一个空闲直连组。若是上次 Glide 留下的，可继续接收。若其他应用正在使用，请取消。")
+     .cancelAction(d->end("已取消接收"))
+     .positive("继续接收",(d,i)->{if(!closed&&a.visible)resumeGroup(group,true);else end("已取消接收");}).open();
+    return;
+   }
+   end("已有其他 Wi-Fi 直连，请核对自动连接目标或结束该直连");
+  });}catch(RuntimeException e){end("无法检查直连组，请检查附近设备权限和 Wi-Fi");}
+ }
+ void resumeGroup(DirectGroup group,boolean confirmed){
+  borrowed=group;confirmedEmpty=confirmed;
+  a.transportState("正在恢复 Wi-Fi Direct 连接…");
+  poll();
+ }
+ void rememberGroup(DirectGroup group,String id){
+  if(id!=null&&peersSaved.contains(id)&&group!=null&&group.valid())
+   a.prefs.edit().putString(groupKey(receiver,id),group.name).apply();
  }
  WifiP2pManager.ActionListener result(Runnable ok,String message){
   return new WifiP2pManager.ActionListener(){
@@ -72,7 +127,7 @@ final class Direct {
  }
  void host(){
   a.transportState("正在创建 Wi-Fi Direct 组…");
-  manager.createGroup(channel,result(()->{ownsGroup=true;poll();},"无法创建直连组"));
+  manager.createGroup(channel,result(this::poll,"无法创建直连组"));
  }
  void search(){
   if(target!=null){
@@ -126,15 +181,28 @@ final class Direct {
   manager.requestConnectionInfo(channel,info->{
    if(closed||transportStarted)return;
    if(info==null||!info.groupFormed||info.groupOwnerAddress==null){
+    if(borrowed!=null){
+     borrowed=null;confirmedEmpty=false;
+     main.postDelayed(()->inspectGroup(false),500);return;
+    }
     main.postDelayed(this::poll,450);return;
    }
-   ownsGroup=true;negotiating=false;
+   negotiating=false;
    if(info.isGroupOwner!=receiver){end("连接方向有误，请先在接收端创建直连组");return;}
    manager.requestGroupInfo(channel,g->{
     if(closed||transportStarted)return;
     if(g==null){main.postDelayed(this::poll,450);return;}
-    if(!receiver&&g.getOwner()!=null&&!selected.equalsIgnoreCase(g.getOwner().deviceAddress)){
-     end("连接的设备与选择不符");return;
+    DirectGroup live=snapshot(g);
+    if(borrowed!=null){
+     boolean allowed=confirmedEmpty?a.visible&&live.clients==0:recovery(live)==DirectGroup.Action.REUSE;
+     if(!borrowed.same(live)||!allowed){end("直连组已变化，请重试");return;}
+     if(!receiver&&live.peer!=null&&!live.peer.isEmpty())peerName=live.peer;
+    }else{
+     if(live.owner!=receiver||(!receiver&&(g.getOwner()==null||!selected.equalsIgnoreCase(g.getOwner().deviceAddress)))){
+      end("连接的设备与选择不符");return;
+     }
+     created=live;
+     if(receiver)rememberGroup(live,target);
     }
     transportStarted=true;
     String wait=target==null?"等待触控板加入，请接受系统连接请求":"正在等待 "+a.peerName(target);
@@ -227,15 +295,23 @@ final class Direct {
      tcp=server.accept();
     }
    }else{
-    for(int i=0;i<15&&!closed;i++){
+    // The phone can rejoin the system group well before Glide starts listening.
+    long deadline=SystemClock.elapsedRealtime()+(target!=null?60000:10000);
+    for(int i=0;!closed;i++){
      Socket s=new Socket();tcp=s;
      try{
       NetworkInterface ni=NetworkInterface.getByName(iface);
       if(ni!=null)for(InetAddress ip:Collections.list(ni.getInetAddresses())){
        if(ip instanceof Inet4Address&&owner instanceof Inet4Address){s.bind(new InetSocketAddress(ip,0));break;}
       }
+      if(!s.isBound())throw new IOException("Wi-Fi Direct interface not ready");
       s.connect(new InetSocketAddress(owner,39736),1500);break;
-     }catch(IOException ex){s.close();if(i==14)throw ex;Thread.sleep(350);}
+     }catch(IOException ex){
+      s.close();if(closed)return;
+      if(SystemClock.elapsedRealtime()>=deadline){end("接收端未就绪，请打开平板 Glide 后重新连接");return;}
+      if(i==3)main.post(()->{if(!closed&&!connected)a.transportState("已加入直连组，等待平板 Glide 开始接收…");});
+      Thread.sleep(i<8?350:1000);
+     }
     }
    }
    if(closed){closeSocket(tcp);return;}
@@ -256,6 +332,7 @@ final class Direct {
      }
      // Save only after the pinned handshake and receiver setup both succeeded.
      if(remember)a.rememberPeer(this);
+     if(remember||returning)rememberGroup(borrowed==null?created:borrowed,peerId);
      if(receiver&&(remember||returning)){
       // A group owner starts listening before the first client has joined.
       try{manager.requestGroupInfo(channel,g->{
@@ -353,8 +430,18 @@ final class Direct {
   if(channel!=null){
    try{
     if(discovery)manager.stopPeerDiscovery(channel,null);
-    if(ownsGroup)manager.removeGroup(channel,null);
-    else if(negotiating)manager.cancelConnect(channel,null);
+    // A resumed group may also be in use elsewhere. Close our sockets only.
+    if(created!=null){
+     manager.requestGroupInfo(channel,g->{
+      if(g==null||a.direct!=null&&a.direct!=this)return;
+      DirectGroup current=snapshot(g);
+      if(!created.same(current)||current.clients>1)return;
+      if(receiver&&current.clients==1&&target!=null&&current.peer!=null&&
+         !current.peer.isEmpty()&&!current.peer.equals(a.peerName(target)))return;
+      if(!receiver&&(g.getOwner()==null||!selected.equalsIgnoreCase(g.getOwner().deviceAddress)))return;
+      try{manager.removeGroup(channel,null);}catch(RuntimeException ignored){}
+     });
+    }else if(negotiating)manager.cancelConnect(channel,null);
    }catch(RuntimeException ignored){}
    a.timer.postDelayed(channel::close,400);
   }

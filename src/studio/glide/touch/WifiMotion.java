@@ -7,6 +7,11 @@ final class WifiMotion {
  private int axis;
  int dx,dy;
 
+ static boolean scrolls(int fingers,boolean singleFingerScroll,boolean dragging){
+  if(singleFingerScroll)return fingers==1&&!dragging;
+  return fingers==2;
+ }
+
  void reset(float x,float y,long now){
   rawX=filteredX=x;rawY=filteredY=y;time=now;
   vx=vy=carryX=carryY=0;axis=dx=dy=0;

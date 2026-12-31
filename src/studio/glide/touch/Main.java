@@ -456,6 +456,7 @@ public class Main extends Activity {
   add(root,bar,-1,48,0);
   if(mode==WIFI){
    gestureOption(root,"Mac 远控","平板也需开启，仅用于 OPPO 远程桌面","wifiMac");
+   gestureOption(root,"单指刷视频","单指轻点或滑动页面，双指移动光标","singleFingerScroll");
    gestureOption(root,"三指手势","上滑松手回桌面，停住 0.4 秒看最近任务","threeFinger");
    gestureOption(root,"四指手势","右滑到上一个应用，左滑到下一个","fourFinger");
   }
@@ -497,7 +498,7 @@ public class Main extends Activity {
   if(mode!=BT){
    new GlideDialog(this,modesList[mode]).message(mode==USB?
     "仅支持 AOA 2.0 HID 兼容的安卓接收设备。线缆直连时触控板端必须是 USB 主机。若找不到设备，尝试开启 OTG、更换数据线或使用 OTG 转接头。\n\n无需电脑、网络或 USB 调试。":
-    "两端选 Wi-Fi Direct。接收端先开启手势服务并点「开始接收」。在这里点「搜索接收端」，在对方屏幕上确认系统邀请。首次连接请核对配对码。\n\n远控 Mac 时，请在平板开启「Mac 远控」并按引导完成本机无线调试配对。两端记住设备并允许控制后，在手机开启同名开关。进入 OPPO 远程桌面后可单指移动，双指滚动，三指拖拽，四指上滑打开调度中心。退出时关闭开关即可恢复安卓手势。\n\n右键对应系统返回。打开「三指手势」后，三指上滑松手回到桌面，上滑后停住约 0.4 秒打开最近任务。打开「四指手势」后，四指右滑切到上一个应用，左滑切到下一个。平板需支持底部横滑切换应用。锁屏会断开连接。")
+    "两端选 Wi-Fi Direct。接收端先开启手势服务并点「开始接收」。在这里点「搜索接收端」，在对方屏幕上确认系统邀请。首次连接请核对配对码。\n\n单指刷视频仅适用于普通 Wi-Fi 触控。用双指将光标移到视频区域，再用单指上下滑动切换视频，也可左右滑动翻页。单指轻点仍是点击，长按仍可拖拽，双指轻点仍是返回。\n\n远控 Mac 时，请在平板开启「Mac 远控」并按引导完成本机无线调试配对。两端记住设备并允许控制后，在手机开启同名开关。进入 OPPO 远程桌面后可单指移动，双指滚动，三指拖拽，四指上滑打开调度中心。退出时关闭开关即可恢复安卓手势。\n\n右键对应系统返回。打开「三指手势」后，三指上滑松手回到桌面，上滑后停住约 0.4 秒打开最近任务。打开「四指手势」后，四指右滑切到上一个应用，左滑切到下一个。平板需支持底部横滑切换应用。锁屏会断开连接。")
     .positive("知道了",null).open();return;
   }
   new GlideDialog(this,"使用轻触 Glide").message(
@@ -774,7 +775,7 @@ public class Main extends Activity {
   if(receive)return;
   toggle(layout,"多指触控时防截屏","protectMultitouch",true);
   toggle(layout,"显示左右键","showButtons",false);
-  Switch wheel=toggle(layout,"双指滚动震动","wheelHaptic",false);
+  Switch wheel=toggle(layout,"滚动震动","wheelHaptic",false);
   TextView label=label("震动强度",13,muted);label.setGravity(Gravity.CENTER_VERTICAL|Gravity.START);
   label.setPadding(dp(6),0,0,0);add(layout,label,-1,28,0);
   String[] levels={"关闭","轻","中","强"};
@@ -893,6 +894,7 @@ public class Main extends Activity {
  void forgetPeer(String id){
   if(id.equals(autoTarget()))selectTarget("");
   savedPeers().edit().remove(id).apply();
+  prefs.edit().remove(Direct.groupKey(receive,id)).apply();
   gestureStartup.checkTarget();
   if(!trustedPads.contains(id)&&!trustedReceivers.contains(id))prefs.edit().remove("wifiName."+id).apply();
   if(direct!=null&&id.equals(direct.peerId))endTransport("已忘记设备");
@@ -1005,7 +1007,7 @@ public class Main extends Activity {
   final WifiMotion motion=new WifiMotion();
   float x,y,sx,sy,rx,ry,scroll,centerY;
   float spanX,spanY;
-  boolean panActive;
+  boolean panActive,singleFingerScroll;
   final NavigationGesture nav=new NavigationGesture();
   final int[] navIds=new int[4];
   final float[] downX=new float[4],downY=new float[4],offsetX=new float[4],offsetY=new float[4];
@@ -1097,22 +1099,28 @@ public class Main extends Activity {
   void wifiSamples(MotionEvent e){
    int n=e.getPointerCount();
    if(n!=max||max>2)return;
+   boolean pan=WifiMotion.scrolls(n,singleFingerScroll,drag!=0||held!=0);
    int history=e.getHistorySize();
    for(int i=0;i<=history;i++){
     boolean current=i==history;
     float u=current?e.getX(0):e.getHistoricalX(0,i);
     float v=current?e.getY(0):e.getHistoricalY(0,i);
-    if(n==1){
-     if(!moved&&Math.hypot(u-sx,v-sy)>dp(2)){moved=true;timer.removeCallbacks(hold);}
+    if(n==2){
+     float u1=current?e.getX(1):e.getHistoricalX(1,i);
+     float v1=current?e.getY(1):e.getHistoricalY(1,i);
+     int sign=e.getPointerId(0)==firstId?1:-1;
+     if(Math.hypot(u-u1-sign*spanX,v-v1-sign*spanY)>dp(10))moved=true;
+     u=(u+u1)*.5f;v=(v+v1)*.5f;
+    }
+    if((n==1||!pan)&&!moved&&Math.hypot(u-sx,v-sy)>dp(2)){
+     moved=true;timer.removeCallbacks(hold);
+    }
+    if(!pan){
      if(!moved&&drag==0)continue;
      motion.point(u/scale,v/scale,current?e.getEventTime():e.getHistoricalEventTime(i),speed);
      if(motion.dx!=0||motion.dy!=0)wifi(held|drag|pulse,motion.dx,motion.dy);
     }else{
-     float u1=current?e.getX(1):e.getHistoricalX(1,i);
-     float v1=current?e.getY(1):e.getHistoricalY(1,i);
-     motion.pan((u+u1)*.5f/scale,(v+v1)*.5f/scale);
-     int sign=e.getPointerId(0)==firstId?1:-1;
-     if(Math.hypot(u-u1-sign*spanX,v-v1-sign*spanY)>dp(10))moved=true;
+     motion.pan(u/scale,v/scale);
      if(motion.dx==0&&motion.dy==0)continue;
      panActive=moved=true;
      wifi(Frames.PAN,motion.dx,motion.dy);
@@ -1141,9 +1149,14 @@ public class Main extends Activity {
    }
    if(a==MotionEvent.ACTION_DOWN){
     navigated=false;stopNav();finishPan();firstId=e.getPointerId(0);
+    singleFingerScroll=mode==WIFI&&prefs.getBoolean("singleFingerScroll",false);
     sx=x=e.getX();sy=y=e.getY();rx=ry=scroll=0;start=e.getEventTime();max=1;moved=false;
     motion.reset(x/scale,y/scale,start);timer.postDelayed(hold,430);
    }else if(count==0)return true;
+   if((e.getFlags()&MotionEvent.FLAG_CANCELED)!=0){
+    if(a==MotionEvent.ACTION_UP)a=MotionEvent.ACTION_CANCEL;
+    if(a==MotionEvent.ACTION_POINTER_UP)moved=true;
+   }
    if(mode==WIFI&&(a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_POINTER_UP||a==MotionEvent.ACTION_UP))
     wifiSamples(e);
    if(a==MotionEvent.ACTION_MOVE||a==MotionEvent.ACTION_POINTER_UP){
@@ -1158,6 +1171,7 @@ public class Main extends Activity {
    }
    updateTouches(e);
    if(a==MotionEvent.ACTION_POINTER_DOWN){
+    finishPan();
     if(max==1&&prefs.getBoolean("protectMultitouch",true)){
      protectedTouch=true;timer.removeCallbacks(allowCapture);
      getWindow().addFlags(WindowManager.LayoutParams.FLAG_SECURE);
@@ -1169,9 +1183,10 @@ public class Main extends Activity {
      centerY=(touchY[0]+touchY[1])*.5f;
      if(mode==WIFI){
       spanX=touchX[0]-touchX[1];spanY=touchY[0]-touchY[1];
-      motion.reset((touchX[0]+touchX[1])*.5f/scale,centerY/scale,e.getEventTime());
+      sx=(touchX[0]+touchX[1])*.5f;sy=centerY;
+      motion.reset(sx/scale,sy/scale,e.getEventTime());
      }
-    }else finishPan();
+    }
    }else if(a==MotionEvent.ACTION_MOVE&&mode!=WIFI){
     // After a third finger joins, only draw contacts until all fingers lift.
     if(n==1&&max==1){
