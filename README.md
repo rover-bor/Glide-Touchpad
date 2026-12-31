@@ -6,7 +6,7 @@
 
 把 Android 手机变成无线或有线触控板。默认单指移动光标，双指滚动页面，长按拖动文件。刷视频时可以切换为单指滚动、双指移动光标。手机和平板共用一个 APK，打开右上角齿轮就能切换角色。
 
-**[下载 Glide 3.8.0 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.8.0/Glide-3.8.0.apk)**　·　[SHA-256 校验文件](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.8.0/Glide-3.8.0.apk.sha256)　·　[版本记录](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
+**[下载 Glide 3.8.1 APK](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.8.1/Glide-3.8.1.apk)**　·　[SHA-256 校验文件](https://github.com/rover-bor/Glide-Touchpad/releases/download/v3.8.1/Glide-3.8.1.apk.sha256)　·　[版本记录](https://github.com/rover-bor/Glide-Touchpad/releases)　·　[从源码构建](#从源码构建)
 
 适用于 Android 9 及以上版本。应用内不需要登录账号，触控数据在设备间传输。
 
@@ -16,6 +16,15 @@
 | 横竖屏跟随系统旋转，默认隐藏左右键 | 调节灵敏度，分别开启三指和四指手势 |
 
 ## 更新日志
+
+### [3.8.1](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.8.1)
+
+- **返回触控板时自动重连**　手机切到后台时松开按键、结束滑动并暂停触控，同时尝试为已选平板保留连接，最长 60 秒。若系统提前断开，手机回到 Glide 时会立即尝试重连，不新增常驻通知。
+- **修复首次轻点偶尔失效**　普通 Wi-Fi 触控模式下，返回后 600 毫秒内的首次单指轻点可等待原平板最多 320 毫秒。平板通过身份校验并回复后才发送。超时、切走应用、换设备或开始新手势时取消，已发送的点击不会重复发送。
+- **兼容 OPPO 自动建组**　系统更换直连组名前缀或未提供组主名称时，Glide 会尝试识别已选的平板并核验证书，避免误报「已有其他 Wi-Fi 直连」。Glide 不会删除复用的系统直连组。
+- **修复久等后连不上**　平板停在 Glide 接收页时，若同组内仍只有已选的受信任手机，等待超时后会重新核对并继续接收。锁屏、手动停止或撤销控制授权后不再等待。
+
+**升级到 3.8.1**　手机和平板安装同一份 APK。从 3.8.0 或同签名的 3.8.1 试用版直接覆盖安装，可保留配对和设置，无需新增权限。升级期间连接会短暂中断。若系统停用了平板的无障碍服务，请重新开启「Glide · Wi-Fi 触控」。
 
 ### [3.8.0](https://github.com/rover-bor/Glide-Touchpad/releases/tag/v3.8.0)
 
@@ -124,7 +133,7 @@
 2. **平板**选择「接收端 → Wi-Fi Direct → 开始接收」。如需在其他应用操作，点「去开启」，在「已下载的应用 / Downloaded apps」中打开「Glide · Wi-Fi 触控」，再返回 Glide。想先试手感可以选「仅预览」。
 3. **手机**点右上角齿轮，选择「触控板 → Wi-Fi Direct → 搜索接收端」，点选平板。平板出现系统邀请时，确认来自自己的手机再接受。
 4. 核对两端配对码。只有完全一致时，才在平板点「一致，允许控制」。默认勾选「记住设备」，取消勾选可仅授权本次。手机点「返回触控板」即可开始操作。
-5. 结束时，在平板上返回 Glide，点「停止 Wi-Fi Direct」。手机切到后台或任一设备锁屏也会断开连接。
+5. 结束时，在平板 Glide 点「停止 Wi-Fi Direct」，或在手机齿轮菜单点「断开连接」。任一设备锁屏也会断开连接。
 
 | 接收端 | 功能测试 |
 |:---:|:---:|
@@ -141,6 +150,7 @@
 - **只保留配对记忆**　关掉「自动连接」并点「完成」。下次需手动开始接收或搜索，已信任的设备无需再次核对配对码。
 - **撤销信任**　点「自动连接 → 管理 → 忘记」，确认后会断开该设备。下次手动连接需重新核对配对码。清除应用数据或重装后也需重新配对。
 - **暂时断开**　按「停止 Wi-Fi Direct」或「断开连接」。再次打开应用时，仍会按已保存的自动连接设置尝试连接。
+- **手机临时切走**　普通 Wi-Fi 触控时，让平板保持解锁并停在 Glide 接收页。手机返回 Glide 后会尝试恢复直连。两端都已在同一个 OPPO 自动创建的直连组时，无需先删组或重新配对。
 
 #### 重启后恢复无障碍
 
@@ -335,6 +345,9 @@ Glide 使用 LGPL-3.0 的 SPAKE2-Java 和 spake2-c。详见[第三方许可、�
 |---|---|
 | [Main.java](src/studio/glide/touch/Main.java) | 角色、全屏触控、手势设置、蓝牙 HID |
 | [Direct.java](src/studio/glide/touch/Direct.java) · [Pairing.java](src/studio/glide/touch/Pairing.java) | Wi-Fi Direct、配对与 TLS 传输 |
+| [DirectGroup.java](src/studio/glide/touch/DirectGroup.java) · [DirectGroupTest.java](tests/DirectGroupTest.java) | 直连组识别、复用与接收等待 |
+| [WifiStandby.java](src/studio/glide/touch/WifiStandby.java) · [WifiStandbyTest.java](tests/WifiStandbyTest.java) | 后台暂停触控与返回前台时的连接检查 |
+| [ReturnTap.java](src/studio/glide/touch/ReturnTap.java) · [ReturnTapTest.java](tests/ReturnTapTest.java) | 重连期间首次轻点的发送和取消条件 |
 | [AutoConnectDialog.java](src/studio/glide/touch/AutoConnectDialog.java) · [PadTrust.java](src/studio/glide/touch/PadTrust.java) · [PadTrustTest.java](tests/PadTrustTest.java) | 自动连接、设备信任和授权范围测试 |
 | [WirelessStartup.java](src/studio/glide/touch/WirelessStartup.java) · [BootRecovery.java](src/studio/glide/touch/BootRecovery.java) · [BootRecoveryTest.java](tests/BootRecoveryTest.java) | 接收端前台恢复无线调试和授权条件测试 |
 | [RecoverySetup.java](src/studio/glide/touch/RecoverySetup.java) · [RecoveryPermission.java](src/studio/glide/touch/RecoveryPermission.java) · [RecoveryPermissionTest.java](tests/RecoveryPermissionTest.java) | 本机配对后的单次授权、前台检查和授权结果测试 |

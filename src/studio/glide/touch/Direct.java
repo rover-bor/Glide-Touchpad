@@ -25,6 +25,20 @@ final class Direct {
  final WifiP2pManager manager;
  final Handler main=new Handler(Looper.getMainLooper());
  final Frames frames=new Frames();
+ final WifiStandby standby=new WifiStandby();
+ volatile long lastReply;
+ // Exactly one reply per heartbeat, in TCP order. Ignore replies that were
+ // already in flight when switching back from the launcher.
+ volatile long heartbeatsSent;
+ long firstFreshReply;
+ void probeOnReturn(){
+  firstFreshReply=heartbeatsSent+1;
+  frames.data.offer(Frames.HEARTBEAT);
+ }
+ void heartbeat(DataOutputStream out)throws IOException{
+  heartbeatsSent++;
+  out.writeInt(Frames.HEARTBEAT);
+ }
  final CountDownLatch confirmation=new CountDownLatch(1);
  volatile boolean approved,connected,closed;
  volatile Socket tcp;
@@ -51,6 +65,26 @@ final class Direct {
    if(Intent.ACTION_SCREEN_OFF.equals(i.getAction()))end("锁屏后已停止直连");
   }
  };
+ boolean locked(){return a.getSystemService(KeyguardManager.class).isDeviceLocked();}
+ final Runnable expireStandby=this::expireStandby;
+ void expireStandby(){
+  if(!closed&&a.direct==this&&!a.visible&&standby.expired(SystemClock.elapsedRealtime()))
+   a.endTransport("触控板已在后台超过 1 分钟");
+ }
+ boolean pauseSender(){
+  if(receiver||!connected||closed||!standby.begin(SystemClock.elapsedRealtime(),peerId,a.autoTarget(),remember,locked()))return false;
+  main.postDelayed(expireStandby,WifiStandby.LIMIT_MS);
+  return true;
+ }
+ boolean resumeSender(){
+  main.removeCallbacks(expireStandby);
+  return connected&&!closed&&standby.resume(SystemClock.elapsedRealtime(),lastReply,locked());
+ }
+ final Runnable connectTimeout=()->{if(!connected&&!closed)end("配对超时，请先打开接收端再重试");};
+ void armConnectTimeout(){
+  main.removeCallbacks(connectTimeout);
+  main.postDelayed(connectTimeout,150000);
+ }
  void start(){
   if(manager==null){end("此设备没有 Wi-Fi Direct");return;}
   if(Build.VERSION.SDK_INT>=33)a.registerReceiver(off,new IntentFilter(Intent.ACTION_SCREEN_OFF),Context.RECEIVER_NOT_EXPORTED);
@@ -59,8 +93,8 @@ final class Direct {
   try{
    channel=manager.initialize(a.getApplicationContext(),Looper.getMainLooper(),()->end("Wi-Fi Direct 服务已断开"));
    if(channel==null){end("Wi-Fi Direct 初始化失败");return;}
-   inspectGroup(false);
-   main.postDelayed(()->{if(!connected&&!closed)end("配对超时，请先打开接收端再重试");},150000);
+   armConnectTimeout();
+   inspectGroup(this::startNewGroup);
   }catch(RuntimeException e){end("无法使用 Wi-Fi Direct，请检查附近设备权限");}
  }
  static DirectGroup snapshot(WifiP2pGroup g){
@@ -74,43 +108,66 @@ final class Direct {
   return group.action(receiver,pinned,pinned?a.peerName(target):null,
    pinned?a.prefs.getString(groupKey(receiver,target),""):"");
  }
- void inspectGroup(boolean settled){
-  if(closed)return;
-  try{manager.requestGroupInfo(channel,g->{
-   if(closed)return;
-   if(g==null){
-    if(receiver){
-     if(target==null&&settled)a.localMac.watch(false);
-     host();
-    }else search();
-    return;
+ void startNewGroup(){
+  if(receiver){
+   if(target==null)a.localMac.watch(false);
+   host();
+  }else search();
+ }
+ void readGroup(WifiP2pManager.GroupInfoListener next){
+  if(closed||transportStarted)return;
+  try{manager.requestGroupInfo(channel,g->{if(!closed&&!transportStarted)next.onGroupInfoAvailable(g);});}
+  catch(RuntimeException e){end("无法检查直连组，请检查附近设备权限和 Wi-Fi");}
+ }
+ // Keep discovery and recovery on a single callback chain. ColorOS can form a
+ // group after the first check, even while Glide is still looking for peers.
+ void inspectGroup(Runnable missing){
+  readGroup(g->{
+   if(g==null){missing.run();return;}
+   // A pinned, already joined group can be rechecked immediately in poll().
+   // Keep the settling delay for ambiguous or disappearing groups.
+   DirectGroup found=snapshot(g);
+   if(target!=null&&(!receiver||found.clients==1)&&recovery(found)==DirectGroup.Action.REUSE){
+    resumeGroup(found,false);return;
    }
-   // Android may report the previous session briefly while removing its group.
-   if(!settled){
-    // A manual retry starts without a target. Observe desktop transitions while
-    // resolving a possible pinned group, even if the user switches immediately.
-    if(receiver&&target==null&&!previewOnly&&a.localMac.eligible(a.autoTarget()))a.localMac.watch(true);
-    main.postDelayed(()->inspectGroup(true),850);return;
-   }
-   DirectGroup group=snapshot(g);
-   // A manual retry on an already joined group must still pin the selected
-   // device. Never turn it into an open-ended pairing on that network.
-   if(target==null&&(a.visible||(receiver&&a.localMac.waiting())))target=a.autoTarget();
-   DirectGroup.Action action=recovery(group);
-   if(action==DirectGroup.Action.REUSE){
-    resumeGroup(group,false);return;
-   }
-   if(action==DirectGroup.Action.ASK&&a.visible){
-    chooser=new GlideDialog(a,"继续使用空闲直连组？")
-     .message("平板上有一个空闲直连组。若是上次 Glide 留下的，可继续接收。若其他应用正在使用，请取消。")
-     .cancelAction(d->end("已取消接收"))
-     .positive("继续接收",(d,i)->{if(!closed&&a.visible)resumeGroup(group,true);else end("已取消接收");}).open();
-    return;
-   }
-   end("已有其他 Wi-Fi 直连，请核对自动连接目标或结束该直连");
-  });}catch(RuntimeException e){end("无法检查直连组，请检查附近设备权限和 Wi-Fi");}
+   if(receiver&&target==null&&!previewOnly&&a.localMac.eligible(a.autoTarget()))a.localMac.watch(true);
+   // Android may briefly report a group that is being removed.
+   main.postDelayed(()->readGroup(current->{
+    if(current==null){missing.run();return;}
+    if(target==null&&(a.visible||(receiver&&a.localMac.waiting())))target=a.autoTarget();
+    considerGroup(snapshot(current),0);
+   }),850);
+  });
+ }
+ void considerGroup(DirectGroup group,int attempt){
+  DirectGroup.Action action=recovery(group);
+  if(action==DirectGroup.Action.REUSE){
+   resumeGroup(group,false);return;
+  }
+  // The owner's client list can lag behind OPPO's group creation. Wait for
+  // the selected phone before offering manual use of a still-empty group.
+  if(receiver&&target!=null&&group.owner&&group.valid()&&group.clients<=1&&
+     (group.peer==null||group.peer.isEmpty())&&attempt<6){
+   if(attempt==0)a.transportState("正在等待直连组更新设备信息…");
+   main.postDelayed(()->readGroup(g->{
+    if(g==null){startNewGroup();return;}
+    DirectGroup next=snapshot(g);
+    if(!group.same(next)){end("直连组已变化，请重试");return;}
+    considerGroup(next,attempt+1);
+   }),500);
+   return;
+  }
+  if(action==DirectGroup.Action.ASK&&a.visible){
+   chooser=new GlideDialog(a,"继续使用空闲直连组？")
+    .message("平板上有一个空闲直连组。若是上次 Glide 留下的，可继续接收。若其他应用正在使用，请取消。")
+    .cancelAction(d->end("已取消接收"))
+    .positive("继续接收",(d,i)->{if(!closed&&a.visible)resumeGroup(group,true);else end("已取消接收");}).open();
+   return;
+  }
+  end("已有其他 Wi-Fi 直连，请核对自动连接目标或结束该直连");
  }
  void resumeGroup(DirectGroup group,boolean confirmed){
+  chosen=false;negotiating=false;selected=null;peerName=null;
   borrowed=group;confirmedEmpty=confirmed;
   a.transportState("正在恢复 Wi-Fi Direct 连接…");
   poll();
@@ -122,8 +179,19 @@ final class Direct {
  WifiP2pManager.ActionListener result(Runnable ok,String message){
   return new WifiP2pManager.ActionListener(){
    public void onSuccess(){if(!closed)ok.run();}
-   public void onFailure(int why){end(message+(why==2?"，系统正忙，请稍后重试":" ("+why+")"));}
+   public void onFailure(int why){
+    if(closed||transportStarted)return;
+    negotiating=false;
+    String error=message+(why==WifiP2pManager.BUSY?"，系统正忙，请稍后重试":" ("+why+")");
+    if((target!=null||receiver&&a.autoTarget()!=null)&&
+       (why==WifiP2pManager.BUSY||why==WifiP2pManager.ERROR))checkAfterFailure(error,0);
+    else end(error);
+   }
   };
+ }
+ void checkAfterFailure(String error,int attempt){
+  if(attempt>=3){end(error);return;}
+  main.postDelayed(()->inspectGroup(()->checkAfterFailure(error,attempt+1)),350L<<attempt);
  }
  void host(){
   a.transportState("正在创建 Wi-Fi Direct 组…");
@@ -144,6 +212,10 @@ final class Direct {
   manager.discoverPeers(channel,result(()->{discovery=true;list();},"搜索失败，请检查定位开关与 Wi-Fi"));
  }
  void list(){
+  if(closed||chosen)return;
+  if(target!=null)inspectGroup(this::listPeers);else listPeers();
+ }
+ void listPeers(){
   if(closed||chosen)return;
   manager.requestPeers(channel,found->{
    if(closed||chosen)return;
@@ -183,18 +255,17 @@ final class Direct {
    if(info==null||!info.groupFormed||info.groupOwnerAddress==null){
     if(borrowed!=null){
      borrowed=null;confirmedEmpty=false;
-     main.postDelayed(()->inspectGroup(false),500);return;
+     main.postDelayed(()->inspectGroup(this::startNewGroup),500);return;
     }
     main.postDelayed(this::poll,450);return;
    }
    negotiating=false;
    if(info.isGroupOwner!=receiver){end("连接方向有误，请先在接收端创建直连组");return;}
-   manager.requestGroupInfo(channel,g->{
-    if(closed||transportStarted)return;
+   readGroup(g->{
     if(g==null){main.postDelayed(this::poll,450);return;}
     DirectGroup live=snapshot(g);
     if(borrowed!=null){
-     boolean allowed=confirmedEmpty?a.visible&&live.clients==0:recovery(live)==DirectGroup.Action.REUSE;
+     boolean allowed=recovery(live)==DirectGroup.Action.REUSE||(confirmedEmpty&&a.visible&&live.clients==0);
      if(!borrowed.same(live)||!allowed){end("直连组已变化，请重试");return;}
      if(!receiver&&live.peer!=null&&!live.peer.isEmpty())peerName=live.peer;
     }else{
@@ -205,6 +276,8 @@ final class Direct {
      if(receiver)rememberGroup(live,target);
     }
     transportStarted=true;
+    // Group discovery can consume the five seconds between accept and setup timeouts.
+    if(receiver&&borrowed!=null&&target!=null&&!previewOnly)armConnectTimeout();
     String wait=target==null?"等待触控板加入，请接受系统连接请求":"正在等待 "+a.peerName(target);
     a.transportState(receiver?wait:"正在建立加密连接…");
     new Thread(()->run(info.groupOwnerAddress,g.getInterface()),"Glide Direct").start();
@@ -284,6 +357,25 @@ final class Direct {
   });
   return confirmation.await(90,TimeUnit.SECONDS)&&approved&&!closed;
  }
+ // Only a timeout in accept() is eligible. Failed authentication, a stopped
+ // receiver or a background desktop wait must still end the session.
+ void receiverIdle(){
+  if(closed||a.direct!=this)return;
+  String timeout="等待触控板超时，请重新开始接收";
+  if(borrowed==null||target==null||previewOnly||!a.visible){end(timeout);return;}
+  try{
+   manager.requestGroupInfo(channel,g->{
+    if(closed||a.direct!=this)return;
+    if(!a.visible||locked()||!a.canControl()||!target.equals(a.autoTarget())||
+       !PadTrust.allows(peersSaved.getAll(),target,false)||g==null||
+       !borrowed.stillJoinedBy(snapshot(g),a.peerName(target))){
+     end(timeout);return;
+    }
+    a.endTransport("");
+    a.scheduleAuto(true);
+   });
+  }catch(RuntimeException e){end(timeout);}
+ }
  void run(InetAddress owner,String iface){
   try{
    if(receiver){
@@ -292,7 +384,8 @@ final class Direct {
      server.setReuseAddress(true);server.bind(new InetSocketAddress(owner,39736),1);
      server.setSoTimeout(145000);
      if(closed)return;
-     tcp=server.accept();
+     try{tcp=server.accept();}
+     catch(SocketTimeoutException idle){main.post(this::receiverIdle);return;}
     }
    }else{
     // The phone can rejoin the system group well before Glide starts listening.
@@ -317,6 +410,7 @@ final class Direct {
    if(closed){closeSocket(tcp);return;}
    try(SSLSocket s=Pairing.start(tcp,this)){
     if(closed)return;
+    lastReply=SystemClock.elapsedRealtime();
     connected=true;
     main.post(()->{
      if(closed)return;
@@ -325,6 +419,7 @@ final class Direct {
      if(receiver&&returning&&!PadTrust.allows(peersSaved.getAll(),peerId,preview)){
       end("已取消信任，请重新配对");return;
      }
+     if(receiver&&a.check!=null)a.check.keys=0;
      if(receiver&&!preview){
       service=CursorService.running;
       if(service==null||!service.show(this)){end("请解锁设备并重新开启 Glide 手势服务");return;}
@@ -375,23 +470,32 @@ final class Direct {
      }
     }else{
      new Thread(()->{
+      long replies=0;
       try{
        while(!closed){
         int reply=in.readInt();
         boolean ready=reply==Frames.MAC_READY&&macOffered&&remember;
         if(!ready&&reply!=Frames.HEARTBEAT)break;
-        main.post(()->{if(!closed&&a.direct==this)updateMac(ready);});
+        long number=++replies,received=SystemClock.elapsedRealtime();
+        lastReply=received;
+        main.post(()->{if(!closed&&a.direct==this){
+         updateMac(ready);
+         if(number>=firstFreshReply)a.wifiReply(this,received);
+        }});
        }
       }catch(IOException ignored){}
       if(!closed)disconnected("接收端已断开");
      },"Glide monitor").start();
-     long next=0;
+     // Confirm readiness immediately, even if no input has been sent yet.
+     heartbeat(out);out.flush();
+     long next=SystemClock.elapsedRealtime()+800;
      while(!closed){
       Integer v=frames.data.poll(700,TimeUnit.MILLISECONDS);
       if(closed)break;
-      if(v!=null&&(macReady()||!Frames.validMac(v)))out.writeInt(v);
       long now=SystemClock.elapsedRealtime();
-      if(now>=next){out.writeInt(Frames.HEARTBEAT);next=now+800;}
+      boolean probe=v!=null&&v==Frames.HEARTBEAT;
+      if(v!=null&&!probe&&(macReady()||!Frames.validMac(v)))out.writeInt(v);
+      if(probe||now>=next){heartbeat(out);next=now+800;}
       out.flush();
      }
     }
@@ -406,10 +510,11 @@ final class Direct {
  void disconnected(String reason){
   main.post(()->{
    if(closed||a.direct!=this)return;
-   boolean retry=target!=null&&target.equals(a.autoTarget());
+   boolean retry=peerId!=null&&peerId.equals(a.autoTarget());
    boolean inDesktop=retry&&receiver&&trustedControl()&&a.localMac.remoteWait();
-   a.endTransport(reason,inDesktop);
-   if(retry)a.scheduleAuto();
+   boolean resumePad=retry&&!receiver;
+   a.endTransport(resumePad?"":reason,inDesktop,resumePad);
+   if(retry)a.scheduleAuto(borrowed!=null);
   });
  }
  void end(String reason){main.post(()->{if(!closed&&a.direct==this)a.endTransport(reason);});}

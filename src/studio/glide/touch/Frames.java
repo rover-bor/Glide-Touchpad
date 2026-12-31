@@ -26,6 +26,14 @@ final class Frames {
  // Wi-Fi v7 carries a button mask or command, then two signed
  // 12-bit displacements in sixteenths of a dp. USB and Bluetooth still use HID.
  static final int UNIT=16,PAN=4,PAN_END=5,HOME=6,RECENTS=7,PREVIOUS=8,NEXT=9;
+ // Drop queued movements and send explicit releases even if the discarded
+ // frames included an UP. The transport keeps its separate heartbeat.
+ void releaseWifi(boolean mac){
+  data.clear();
+  data.add(PAN_END<<24);
+  data.add(0);
+  if(mac)data.add(MAC_PAD<<24);
+ }
  static int dx(int frame){return frame<<8>>20;}
  static int dy(int frame){return frame<<20>>20;}
  static boolean validWifi(int frame){

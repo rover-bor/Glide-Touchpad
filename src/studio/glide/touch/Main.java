@@ -28,6 +28,10 @@ public class Main extends Activity {
  static final int BT=0,WIFI=1,USB=2;
  final String[] modesList={"蓝牙","Wi-Fi Direct","USB 直连"};
  Direct direct;
+ boolean wifiPaused,returningToPad;
+ String pausedPeer;
+ final ReturnTap returnTap=new ReturnTap();
+ int inputEpoch;
  final WifiMac localMac=new WifiMac(this);
  final WirelessStartup wirelessStartup=new WirelessStartup(this);
  final GestureStartup gestureStartup=new GestureStartup(this);
@@ -80,8 +84,11 @@ public class Main extends Activity {
    diag.setText(transportMessage.isEmpty()?(mode==USB?"触控板端需开启 OTG，使用 USB 数据线":"请先在接收端点「开始接收」"):transportMessage);
   }
  }
- void endTransport(String reason){endTransport(reason,false);}
- void endTransport(String reason,boolean keepFocus){
+ void endTransport(String reason){endTransport(reason,false,false);}
+ void endTransport(String reason,boolean keepFocus,boolean retrySender){
+  // Old socket EOF can arrive just after onStart. Keep only an unsent tap
+  // during auto-retry to that same peer, without extending its deadline.
+  if(!retrySender)returnTap.clear();
   if(dragCheck!=null)dragCheck.stop();
   timer.removeCallbacks(pauseReceiver);
   if(receive&&mode==WIFI){
@@ -195,12 +202,13 @@ public class Main extends Activity {
   movePointer();
  }
  void movePointer(){
-  int targetMode=mode;
+  int targetMode=mode,epoch=inputEpoch;
   Direct session=direct;
   BluetoothDevice target=host;
   for(int i=0;i<64;i++){
    final int step=i;
    timer.postDelayed(()->{
+    if(epoch!=inputEpoch)return;
     if(!receive&&visible&&mode==targetMode&&direct==session&&linked()&&host==target&&pad.count==0&&(held|drag|pulse)==0)
      send(step<16||step>=48?10:-10,0,0);
     if(step==63)stats();
@@ -431,7 +439,7 @@ public class Main extends Activity {
    TextView key=label(i==1?"左键":"右键",16,white);
    key.setBackground(box(panel,0));key.setOnTouchListener((v,e)->{
     int a=e.getActionMasked();
-    if(a==0){held|=bit;v.setBackground(box(0xff295448,0));buzz();send(0,0,0);}
+    if(a==0){returnTap.clear();held|=bit;v.setBackground(box(0xff295448,0));buzz();send(0,0,0);}
     if(a==1||a==3){held&=~bit;v.setBackground(box(panel,0));send(0,0,0);}
     return true;});
    add(keys,key,0,-1,1);if(i==1)gap(keys,2);
@@ -562,6 +570,7 @@ public class Main extends Activity {
  final Runnable restore=()->{if(visible&&(hasWindowFocus()||settings!=null&&settings.isShowing())&&!isDestroyed())init();};
  public void onWindowFocusChanged(boolean focused){
   super.onWindowFocusChanged(focused);
+  if(!focused)returnTap.clear();
   if(!focused)gestureStartup.interrupt();
   if(focused&&awaitingService){
    awaitingService=false;
@@ -612,27 +621,50 @@ public class Main extends Activity {
   }catch(Exception ex){android.util.Log.w("GlideHID","Link unavailable");}
  }
  protected void onStart(){
-  super.onStart();timer.removeCallbacks(pauseReceiver);visible=true;retries=0;wirelessStartup.arm();gestureStartup.arm();scheduleAuto();localMac.foreground();
+  super.onStart();timer.removeCallbacks(pauseReceiver);
+  if(returningToPad&&direct!=null&&!direct.resumeSender())endTransport("");
+  if(returningToPad&&!wifiMac()&&pausedPeer!=null){
+   returnTap.open(SystemClock.elapsedRealtime(),pausedPeer,autoTarget());
+   if(direct!=null&&returnTap.active())direct.probeOnReturn();
+  }
+  pausedPeer=null;
+  visible=true;retries=0;wirelessStartup.arm();gestureStartup.arm();
+  scheduleAuto(returningToPad);returningToPad=false;localMac.foreground();
   if(receive)timer.post(refresh);else syncLink();
   if(check!=null&&check.isShowing()&&CursorService.running!=null)CursorService.running.testMode(true);
  }
  @Override protected void onResume(){
   super.onResume();
+  wifiPaused=false;
   if(guide.showing())guide.update();
  }
- @Override protected void onPause(){if(dragCheck!=null)dragCheck.stop();phoneSetup.pause();super.onPause();}
+ @Override protected void onPause(){
+  if(!receive&&mode==WIFI){
+   wifiPaused=true;inputEpoch++;timer.removeCallbacks(up);
+   if(linked())direct.frames.releaseWifi(direct.macReady());
+   release();
+  }
+  if(dragCheck!=null)dragCheck.stop();
+  phoneSetup.pause();super.onPause();
+ }
  protected void onStop(){
   recoverySetup.leave();
   wirelessStartup.cancel();gestureStartup.cancel();
-  if(!receive)remotePad.reset();
+  returningToPad=!receive&&mode==WIFI;
+  if(!receive&&mode!=WIFI)remotePad.reset();
   visible=false;menuRequested=false;timer.removeCallbacks(btAuto);timer.removeCallbacks(refresh);timer.removeCallbacks(autoStart);
   if(receive&&mode==WIFI)localMac.recheck();
-  if(!linked()&&localMac.waiting()){
+  if(returningToPad){
+   if(direct!=null){
+    if(!isFinishing()&&direct.pauseSender())pausedPeer=direct.peerId;
+    else endTransport("触控板已退至后台");
+   }
+  }else if(!linked()&&localMac.waiting()){
    // The new window event can arrive on either side of onStop.
    pausePendingReceiver();
   }else if(direct!=null&&direct.target!=null&&!direct.connected)endTransport("已暂停自动连接");
   if(check!=null&&CursorService.running!=null)CursorService.running.testMode(false);
-  if(!receive){syncLink();release();if(mode==WIFI&&linked())endTransport("触控板已退至后台");}
+  if(!receive){syncLink();if(mode!=WIFI)release();}
   super.onStop();
  }
  protected void onDestroy(){phoneSetup.leave();localMac.stop();for(GlideDialog d:new ArrayList<>(dialogs))d.dismiss();if(autoDialog!=null)autoDialog.dismiss();if(check!=null)check.dismiss();if(active())endTransport("");if(settings!=null)settings.dismiss();unregisterReceiver(events);timer.removeCallbacksAndMessages(null);if(!receive)clear();super.onDestroy();}
@@ -856,15 +888,17 @@ public class Main extends Activity {
   if(!active())localMac.watch(false);
  };
  void awaitGestureBinding(){timer.postDelayed(autoStart,180);}
- void scheduleAuto(){
+ void scheduleAuto(){scheduleAuto(false);}
+ void scheduleAuto(boolean immediate){
   btAuto.start();
   timer.removeCallbacks(autoStart);
   if((visible||localMac.remoteWait())&&mode==WIFI&&!active()&&autoTarget()!=null){
    if(receive)localMac.watch(localMac.eligible(autoTarget()));
-   timer.postDelayed(autoStart,800);
+   timer.postDelayed(autoStart,immediate?0:800);
   }
  }
  void selectTarget(String id){
+  returnTap.clear();
   prefs.edit().putString(targetKey(),id).apply();gestureStartup.checkTarget();refreshAuto();
   if(direct!=null&&!direct.connected&&direct.target!=null&&!direct.target.equals(id))endTransport("");
   if(!id.isEmpty()){
@@ -964,9 +998,9 @@ public class Main extends Activity {
   }catch(SecurityException ignored){}
  }
  final RemotePad remotePad=new RemotePad(this);
- void release(){remotePad.reset();releaseKey();pad.cancel();held=drag=pulse=0;send(0,0,0);}
+ void release(){returnTap.clear();remotePad.reset();releaseKey();pad.cancel();held=drag=pulse=0;send(0,0,0);}
  void wifi(int type,int x,int y){
-  if(mode==WIFI&&!receive&&linked()&&!direct.frames.wifi(type,x,y))
+  if(mode==WIFI&&!receive&&visible&&!wifiPaused&&linked()&&!direct.frames.wifi(type,x,y))
    endTransport("传输积压，已断开，请重新连接");
  }
  void send(int x,int y,int wheel){
@@ -996,7 +1030,21 @@ public class Main extends Activity {
   }catch(SecurityException e){host=null;state("连接设备");}
  }
  final Runnable up=()->{pulse=0;send(0,0,0);};
+ boolean canReturnTap(){
+  return visible&&!wifiPaused&&mode==WIFI&&!receive&&!wifiMac()&&(direct==null||!direct.closed)&&
+   hasWindowFocus()&&!getSystemService(KeyguardManager.class).isDeviceLocked()&&(held|drag|pulse)==0&&pad.count==0;
+ }
+ void wifiReply(Direct session,long received){
+  if(!returnTap.active()||session!=direct)return;
+  if(returnTap.confirmed(SystemClock.elapsedRealtime(),received,session.peerId,autoTarget(),
+     session.connected&&session.remember&&canReturnTap()))click(1);
+ }
  void click(int bit){
+  if(returnTap.active()){
+   if(bit==1&&canReturnTap()&&returnTap.defer(SystemClock.elapsedRealtime(),
+      direct==null?autoTarget():direct.target!=null?direct.target:direct.peerId))return;
+   returnTap.clear();
+  }
   timer.removeCallbacks(up);
   if(pulse!=0)up.run();
   pulse=bit;send(0,0,0);buzz();timer.postDelayed(up,38);
@@ -1131,6 +1179,8 @@ public class Main extends Activity {
   }
   public boolean onTouchEvent(MotionEvent e){
    int a=e.getActionMasked(),n=e.getPointerCount();
+   if((a==MotionEvent.ACTION_DOWN&&returnTap.waiting())||a==MotionEvent.ACTION_CANCEL||
+      a==MotionEvent.ACTION_POINTER_DOWN)returnTap.clear();
    if(wifiMac()&&!macRemote()){
     if(a==MotionEvent.ACTION_DOWN)note(linked()?"等待平板确认远程桌面，请保持 OPPO 远控全屏":"请先连接平板");
     return true;
@@ -1167,6 +1217,7 @@ public class Main extends Activity {
     gestures++;cancel();stats();
     if(drag!=0){drag=0;send(0,0,0);}
     else if(a==MotionEvent.ACTION_UP&&!moved&&max<=2&&e.getEventTime()-start<360)click(max);
+    else returnTap.clear();
     return true;
    }
    updateTouches(e);
